@@ -173,7 +173,7 @@ static void update_band(void)
         } else tmp[0] = 0;
         if (s_link == LINK_NO_SERVER) {
             snprintf(title, sizeof title, "Can't reach %s", host);
-            if (s_have_model) snprintf(sub, sizeof sub, "%s Trying %s again.", tmp, s_server);
+            if (s_have_model) snprintf(sub, sizeof sub, "%s Server off, or array stopped?", tmp);
             else snprintf(sub, sizeof sub, "No reply from %s. Hold the screen for 6 s to change it.", s_server);
             band_style(C_BADBG, C_TEXT, C_TEXT, C_TEXT, LV_SYMBOL_WARNING);
         } else if (s_link == LINK_NO_WIFI) {
