@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.16)
+project(preview C)
+# LVGL is fetched by firmware/build.sh. cJSON ships with ESP-IDF, or take any copy of cJSON.c/.h.
+set(LVGL_DIR ${CMAKE_SOURCE_DIR}/../firmware/components/lvgl CACHE PATH "LVGL source")
+set(CJSON_DIR "" CACHE PATH "Folder with cJSON.c and cJSON.h")
+set(UI ${CMAKE_SOURCE_DIR}/../firmware/components/dashboard_ui)
+file(GLOB_RECURSE LVGL_SRC ${LVGL_DIR}/src/*.c)
+file(GLOB UI_SRC ${UI}/*.c ${UI}/fonts/*.c)
+add_executable(preview main.c ${UI_SRC} ${LVGL_SRC} ${CJSON_DIR}/cJSON.c)
+target_include_directories(preview PRIVATE ${CMAKE_SOURCE_DIR} ${UI} ${LVGL_DIR} ${CJSON_DIR})
+target_compile_definitions(preview PRIVATE LV_CONF_INCLUDE_SIMPLE)
+target_compile_options(preview PRIVATE -O1 -g -fsanitize=address,undefined)
+target_link_options(preview PRIVATE -fsanitize=address,undefined)

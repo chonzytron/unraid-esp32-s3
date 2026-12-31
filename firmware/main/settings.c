@@ -1,0 +1,68 @@
+#include "settings.h"
+#include <string.h>
+#include "esp_err.h"
+#include "esp_system.h"
+#include "nvs.h"
+
+static void get_str(nvs_handle_t h, const char *k, char *dst, size_t cap)
+{
+    if (nvs_get_str(h, k, dst, &cap) != ESP_OK) dst[0] = 0;
+}
+
+void settings_load(settings_t *s)
+{
+    *s = (settings_t){.day = 80, .night = 8, .night_from = 22 * 60, .night_to = 6 * 60 + 30, .pclk_mhz = 16};
+    nvs_handle_t h;
+    if (nvs_open("dash", NVS_READONLY, &h) != ESP_OK) return;
+    get_str(h, "ssid", s->ssid, sizeof s->ssid);
+    get_str(h, "pass", s->password, sizeof s->password);
+    get_str(h, "server", s->server, sizeof s->server);
+    nvs_get_u8(h, "day", &s->day);
+    nvs_get_u8(h, "night", &s->night);
+    nvs_get_u16(h, "from", &s->night_from);
+    nvs_get_u16(h, "to", &s->night_to);
+    nvs_get_u8(h, "pclk", &s->pclk_mhz);
+    nvs_close(h);
+    if (s->pclk_mhz < 10 || s->pclk_mhz > 20) s->pclk_mhz = 16;
+}
+
+void settings_save(const settings_t *s)
+{
+    nvs_handle_t h;
+    ESP_ERROR_CHECK(nvs_open("dash", NVS_READWRITE, &h));
+    ESP_ERROR_CHECK(nvs_set_str(h, "ssid", s->ssid));
+    ESP_ERROR_CHECK(nvs_set_str(h, "pass", s->password));
+    ESP_ERROR_CHECK(nvs_set_str(h, "server", s->server));
+    ESP_ERROR_CHECK(nvs_set_u8(h, "day", s->day));
+    ESP_ERROR_CHECK(nvs_set_u8(h, "night", s->night));
+    ESP_ERROR_CHECK(nvs_set_u16(h, "from", s->night_from));
+    ESP_ERROR_CHECK(nvs_set_u16(h, "to", s->night_to));
+    ESP_ERROR_CHECK(nvs_set_u8(h, "pclk", s->pclk_mhz));
+    ESP_ERROR_CHECK(nvs_commit(h));
+    nvs_close(h);
+}
+
+bool settings_take_setup_request(void)
+{
+    nvs_handle_t h;
+    uint8_t v = 0;
+    if (nvs_open("dash", NVS_READWRITE, &h) != ESP_OK) return false;
+    nvs_get_u8(h, "setup", &v);
+    if (v) {
+        nvs_erase_key(h, "setup");
+        nvs_commit(h);
+    }
+    nvs_close(h);
+    return v != 0;
+}
+
+void settings_request_setup(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("dash", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "setup", 1);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    esp_restart();
+}

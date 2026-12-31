@@ -1,0 +1,15 @@
+# Build output and fetched libraries
+firmware/build/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/components/lvgl/
+sim/build/
+sim/out/
+__pycache__/
+# Wi-Fi details live on the board and never in a file. These are here in case you make one.
+.env
+*.local
+secrets*
+*.key
+nvs*.csv
+nvs*.bin
