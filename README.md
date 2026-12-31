@@ -13,7 +13,7 @@ The pictures are drawn by the real screen code from made-up data.
 **1. Make a read-only key.** Paste this in Unraid's terminal. It prints the key.
 
 ```bash
-unraid-api apikey --create --name "ESP32 Dashboard" --permissions "ARRAY:READ_ANY,DOCKER:READ_ANY,INFO:READ_ANY,NOTIFICATIONS:READ_ANY" --json | cut -d'"' -f4
+unraid-api apikey --create --name "ESP32 Dashboard" --roles GUEST --permissions "ARRAY:READ_ANY,DOCKER:READ_ANY,INFO:READ_ANY,NOTIFICATIONS:READ_ANY" --json | cut -d'"' -f4
 ```
 
 **2. Flash and set up.** Plug the board into your PC and paste this there:
@@ -49,7 +49,7 @@ What gets flagged: disabled, missing or rebuilding drives, read errors, hot driv
 
 ## Security
 
-- The key can only read, and only the four things above.
+- The key can only read, and only the four things above plus its own profile. That last part is the `GUEST` role, which Unraid's command needs or it answers "Invalid data structure".
 - It is stored in the board's flash, not encrypted. Someone holding the board could copy it. If the board is lost, delete the key in Unraid under Settings > Management Access > API Keys.
 - The key is never shown again, logged, or sent anywhere but the address you entered. Icon downloads don't carry it.
 - With a plain address like `192.168.1.10`, the key crosses your home network unencrypted. If Unraid gives you an `https://...myunraid.net` address, enter that instead and the connection is encrypted and checked.

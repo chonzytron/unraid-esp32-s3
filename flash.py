@@ -18,7 +18,7 @@ ESPTOOL = "https://github.com/espressif/esptool/releases/download/v5.1.0/esptool
 ESPTOOL_SHA256 = "49d572d50f6b1f089d1d81d3bd3bd357fbcc40f4f8fd4874f2dc51ad534abb01"
 SYS = "/sys"
 CHIPS = {"1a86": "CH340", "303a": "ESP32-S3", "10c4": "CP210x"}  # USB makers of the serial chips on these boards
-MAKE_KEY = ('unraid-api apikey --create --name "ESP32 Dashboard" --permissions '
+MAKE_KEY = ('unraid-api apikey --create --name "ESP32 Dashboard" --roles GUEST --permissions '
             '"ARRAY:READ_ANY,DOCKER:READ_ANY,INFO:READ_ANY,NOTIFICATIONS:READ_ANY" --json | cut -d\'"\' -f4')
 NEEDS = {"ARRAY": "array { state }", "INFO": "info { os { hostname } }",
          "DOCKER": "docker { containers { id } }", "NOTIFICATIONS": "notifications { overview { unread { total } } }"}
