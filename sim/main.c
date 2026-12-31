@@ -107,6 +107,23 @@ static void press(lv_obj_t *o, const char *label)
     }
 }
 
+static void swipes(void)  // where a trip round the pages, a list and a minute's rest lead
+{
+    extern void ui_test_step(int by);
+    extern int ui_test_page(void);
+    static const char *names[] = {"stats", "containers", "usage", "weather", "photos", "drives", "alerts", "box"};
+    printf("starts on %s, forward:", names[ui_test_page()]);
+    for (int i = 0; i < 7; i++) ui_test_step(1), printf(" %s", names[ui_test_page()]);
+    for (int i = 0; i < 7; i++) ui_test_step(-1);
+    printf(". back on %s", names[ui_test_page()]);
+    ui_test_step(1), ui_test_step(1);
+    int at = ui_test_page();
+    ui_show_page(PAGE_ALERTS), ui_test_step(-1);
+    printf(". alerts return %s", ui_test_page() == at ? "right" : "WRONG");
+    ui_show_page(PAGE_CONTAINERS), ms += 70000, ui_tick();
+    printf(". rests on %s\n", names[ui_test_page()]);
+}
+
 static const container_t *container(const model_t *m, const char *name)
 {
     for (int i = 0; i < m->n_containers; i++)
@@ -126,6 +143,22 @@ int main(int argc, char **argv)
     lv_display_set_buffers(d, fb, NULL, sizeof fb, LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_flush_cb(d, flush);
     ui_init();
+    ui_set_order(getenv("ORDER"));
+    if (strcmp(page, "noweather")) {
+        static char json[8192];
+        weather_t w;
+        const char *path = getenv("WEATHER");
+        FILE *f = path ? fopen(path, "r") : NULL;
+        if (f) json[fread(json, 1, sizeof json - 1, f)] = 0, fclose(f);
+        if (path) ui_set_weather(getenv("PLACE") ? getenv("PLACE") : "Sydney, New South Wales", weather_read(json, &w) ? &w : NULL, NULL);
+    }
+    if (getenv("PHOTO")) {
+        static uint16_t px[PHOTO_W * PHOTO_H];
+        FILE *f = fopen(getenv("PHOTO"), "rb");
+        int e = f ? photo_from_jpeg(from_file, f, px) : -1;
+        if (f) fclose(f);
+        ui_set_photo(e == PHOTO_OK ? px : NULL, e == PHOTO_OK ? NULL : "Can't show that one");
+    }
     unraid_t *u = unraid_new(post, &port, argc > 7 ? argv[7] : "");
     unraid_result_t r = UNRAID_OK;
     for (int i = 0; i < polls && strcmp(page, "start"); i++) {
@@ -148,23 +181,9 @@ int main(int argc, char **argv)
         c = container(unraid_model(u), colon + 1);
         return printf("then %d %s\n", r, c ? c->state : "gone"), free(u), 0;
     }
-    if (strcmp(page, "noweather")) {
-        static char json[8192];
-        weather_t w;
-        const char *path = getenv("WEATHER");
-        FILE *f = path ? fopen(path, "r") : NULL;
-        if (f) json[fread(json, 1, sizeof json - 1, f)] = 0, fclose(f);
-        if (path) ui_set_weather("Sydney, New South Wales", weather_read(json, &w) ? &w : NULL, NULL);
-    }
-    if (getenv("PHOTO")) {
-        static uint16_t px[PHOTO_W * PHOTO_H];
-        FILE *f = fopen(getenv("PHOTO"), "rb");
-        int e = f ? photo_from_jpeg(from_file, f, px) : -1;
-        if (f) fclose(f);
-        ui_set_photo(e == PHOTO_OK ? px : NULL, e == PHOTO_OK ? NULL : "Can't show that one");
-    }
     ui_on_control(ignore_order);
     fake_usage(unraid_model(u));
+    if (!strcmp(page, "swipes")) return swipes(), free(u), 0;
     ui_show_page(!strcmp(page, "drives") ? PAGE_DRIVES : !strcmp(page, "containers") ? PAGE_CONTAINERS : !strcmp(page, "alerts") ? PAGE_ALERTS : !strcmp(page, "usage") ? PAGE_USAGE : !strcmp(page, "weather") ? PAGE_WEATHER : !strcmp(page, "photos") ? PAGE_PHOTOS : PAGE_STATS);
     if (c) ui_show_container(c->name);
     if (c && *page != 'b' && *page) press(lv_screen_active(), "Stop");

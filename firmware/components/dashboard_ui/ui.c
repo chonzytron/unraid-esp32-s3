@@ -5,7 +5,7 @@
 //   Usage        the containers using the most processor and memory
 //   Weather      now, and the next days, when a town is set
 //   Photos       a picture frame, when Immich is set up. It stays up, and the other pages come back to it
-// The pages go round, so the last one is one swipe back from Stats.
+// The pages go round, so the last one is one swipe back from the first. ui_set_order() changes their order.
 // Tapping the top bar opens Alerts, tapping the drives lists them, and tapping a container opens its buttons.
 #include "ui.h"
 #include <stdio.h>
@@ -81,7 +81,11 @@ static bool s_have_photos;
 static volatile bool s_photos_wanted;
 static void (*s_next_photo)(void);
 static lv_image_dsc_t s_photo;
-static ui_page_t s_home;    // the page the others go back to: Stats, or Photos once that has been opened
+#define N_PAGES 5
+static ui_page_t s_order[N_PAGES] = {PAGE_STATS, PAGE_CONTAINERS, PAGE_USAGE, PAGE_WEATHER, PAGE_PHOTOS};
+static int s_n_order = N_PAGES;
+static ui_page_t s_home;       // the page the others go back to: the first, or Photos once that has been opened
+static ui_page_t s_list_from;  // where Alerts or Drives was opened
 
 static lv_obj_t *s_main, *s_setup, *s_band, *s_icon, *s_title, *s_subtitle, *s_clock, *s_check;
 static lv_obj_t *s_stats, *s_grid, *s_busy, *s_boxp, *s_sky, *s_frame, *s_picture, *s_caption, *s_photo_clock, *s_photo_alert, *s_list, *s_bay_box, *s_dots;
@@ -848,24 +852,43 @@ static void build_weather(void)
 
 // ---------- the dots ----------
 // One mark for each page, the long one being where you are, coloured when that page holds trouble.
-// Which page is at a spot, counting from Stats. Pages with nothing to show have no spot.
-static ui_page_t page_at(int at)
+// How many swipes a page takes up. A page with nothing to show takes none.
+static int width_of(ui_page_t p)
 {
-    if (at <= sheets()) return at ? PAGE_CONTAINERS : PAGE_STATS;
-    at -= 1 + sheets();
-    if (s_m.have_containers && !at--) return PAGE_USAGE;
-    if (s_have_place && !at--) return PAGE_WEATHER;
-    return PAGE_PHOTOS;
+    return p == PAGE_CONTAINERS ? sheets() : p == PAGE_USAGE ? s_m.have_containers : p == PAGE_WEATHER ? s_have_place : p == PAGE_PHOTOS ? s_have_photos : 1;
 }
 
-static int spots(void) { return 1 + sheets() + s_m.have_containers + s_have_place + s_have_photos; }
+static int spots(void)
+{
+    int n = 0;
+    for (int i = 0; i < s_n_order; i++) n += width_of(s_order[i]);
+    return n;
+}
+
+// Which page is at a spot, and which sheet of it.
+static ui_page_t page_at(int at, int *sheet)
+{
+    for (int i = 0; i < s_n_order; i++) {
+        int w = width_of(s_order[i]);
+        *sheet = at;
+        if (at < w) return s_order[i];
+        at -= w;
+    }
+    *sheet = 0;
+    return PAGE_STATS;
+}
+
+static ui_page_t first_page(void)
+{
+    int sheet;
+    return page_at(0, &sheet);
+}
 
 static int spot(void)
 {
-    if (s_page == PAGE_CONTAINERS) return 1 + s_sheet;
-    for (int i = 0; i < spots(); i++)
-        if (page_at(i) == s_page) return i;
-    return 0;
+    int at = 0;
+    for (int i = 0; i < s_n_order && s_order[i] != s_page; i++) at += width_of(s_order[i]);
+    return at + (s_page == PAGE_CONTAINERS ? s_sheet : 0);
 }
 
 static void update_dots(void)
@@ -880,7 +903,9 @@ static void update_dots(void)
     s_dot_shape = shape;
     lv_obj_clean(s_dots);
     for (int i = 0; i < n; i++) {
-        int level = i == 0 ? stats : i == 1 ? boxes : LVL_OK;
+        int sheet;
+        ui_page_t p = page_at(i, &sheet);
+        int level = p == PAGE_STATS ? stats : p == PAGE_CONTAINERS && !sheet ? boxes : LVL_OK;  // trouble is on the first sheet
         lv_obj_t *d = box(s_dots, 0, 0, i == here ? 44 : 14, 14, level && i != here ? level_color(level) : i == here ? C_TEXT : C_LINE);
         lv_obj_set_style_radius(d, 7, 0);
     }
@@ -986,16 +1011,17 @@ static void refresh(void)
 void ui_show_page(ui_page_t page)
 {
     if (page != PAGE_STATS && !s_have_model) return;
-    if (page == PAGE_STATS || is_list()) s_sheet = 0;
+    if (page != PAGE_CONTAINERS && page != PAGE_BOX && page != PAGE_ALERTS) s_sheet = 0;
+    if ((page == PAGE_ALERTS || page == PAGE_DRIVES) && !is_list()) s_list_from = s_page;
     s_page = page;
-    if (page == PAGE_STATS || page == PAGE_PHOTOS) s_home = page;
+    if (page == PAGE_PHOTOS || page == first_page()) s_home = page;
     lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
     refresh();
 }
 
 void ui_show_container(const char *name) { open_box(name); }
 
-static void back(void) { ui_show_page(s_page == PAGE_BOX ? s_box_from : PAGE_STATS); }
+static void back(void) { ui_show_page(s_page == PAGE_BOX ? s_box_from : s_list_from); }
 
 static void step(int by)
 {
@@ -1003,9 +1029,10 @@ static void step(int by)
         if (by < 0) back();
         return;
     }
-    int at = (spot() + by + spots()) % spots();  // round and round
-    s_sheet = at >= 1 && at <= sheets() ? at - 1 : s_sheet;
-    ui_show_page(page_at(at));
+    int sheet;
+    ui_page_t page = page_at((spot() + by + spots()) % spots(), &sheet);  // round and round
+    if (page == PAGE_CONTAINERS) s_sheet = sheet;
+    ui_show_page(page);
 }
 
 static void on_band(lv_event_t *e)
@@ -1127,8 +1154,28 @@ void ui_init(void)
     update_band();
 }
 
+void ui_set_order(const char *order)
+{
+    static const char KEYS[] = "scuwp";
+    static const ui_page_t all[N_PAGES] = {PAGE_STATS, PAGE_CONTAINERS, PAGE_USAGE, PAGE_WEATHER, PAGE_PHOTOS};
+    int n = 0;
+    bool stats = false;
+    for (const char *p = order ? order : ""; *p; p += strcspn(p, ", "), p += strspn(p, ", ")) {
+        const char *k = strchr(KEYS, *p | 32);  // stats, containers, usage, weather, photos
+        if (!k || !*k) continue;
+        ui_page_t page = all[k - KEYS];
+        bool twice = false;
+        for (int i = 0; i < n; i++) twice = twice || s_order[i] == page;
+        if (!twice) s_order[n++] = page, stats = stats || page == PAGE_STATS;
+    }
+    if (!n) memcpy(s_order, all, sizeof all), n = N_PAGES;
+    else if (!stats) s_order[n++] = PAGE_STATS;  // the one page that says what is wrong with the server
+    s_n_order = n;
+}
+
 void ui_set_model(const model_t *m)
 {
+    bool first = !s_have_model;
     s_m = *m;
     s_have_model = true;
     s_model_tick = lv_tick_get();
@@ -1139,7 +1186,8 @@ void ui_set_model(const model_t *m)
     update_bays();
     update_gauges();
     push_history();
-    refresh();
+    if (first) ui_show_page(first_page());
+    else refresh();
 }
 
 void ui_set_link(ui_link_t link, const char *server)
@@ -1214,7 +1262,7 @@ void ui_control_done(const char *problem)
 void ui_tick(void)
 {
     if (s_setup) return;
-    if (s_page != PAGE_STATS && s_page != PAGE_PHOTOS && lv_display_get_inactive_time(NULL) > PAGE_TIMEOUT_MS) ui_show_page(s_home);
+    if (s_page != s_home && lv_display_get_inactive_time(NULL) > PAGE_TIMEOUT_MS) ui_show_page(s_home);
     else if (s_page == PAGE_BOX && s_box_state == BOX_SURE) refresh();
     else update_band();
 }
@@ -1247,3 +1295,8 @@ void ui_show_setup(const char *ssid, const char *password, const char *url)
     text(s_setup, &font_s, C_MUTED, 398, 362, 0, "The screen then restarts");
     lv_screen_load(s_setup);
 }
+
+#ifdef UI_TEST  // for sim/
+void ui_test_step(int by) { step(by); }
+int ui_test_page(void) { return s_page; }
+#endif

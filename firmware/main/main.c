@@ -339,6 +339,7 @@ void app_main(void)
     xTaskCreatePinnedToCore(board_task, "board", 8192, xTaskGetCurrentTaskHandle(), 5, NULL, 1);
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     ui_init();
+    ui_set_order(s_set.pages);
     s_ui = xSemaphoreCreateMutex();
 
     ESP_ERROR_CHECK(esp_netif_init());

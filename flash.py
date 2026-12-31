@@ -4,7 +4,8 @@
   python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/main/flash.py)
 
 Run the same command to update. Saved settings are kept.
-  --options    also change the API key, the weather or the picture frame, and keep the rest
+  --options    also change the API key, the weather, the picture frame or the page order, and keep the rest
+  --town TOWN  also set the town for the weather, without asking
   --setup      only change the settings, all of them
   --pixel-clock N  only change the panel timing, 10 to 20 MHz, for a blank or shifted picture (16 is normal)
   --port PATH  use this serial port instead of looking for one
@@ -304,7 +305,7 @@ def clean_server(s, port=None):
     return ip + (f":{port}" if port else "")
 
 
-def ask_settings():
+def ask_settings(town):
     say("\nNow the settings. They go straight down the USB cable to the board, and aren't kept on this PC.")
     say("To do this from your phone instead, press Ctrl+C and follow the board's screen.\n")
     mine = this_wifi()
@@ -337,7 +338,7 @@ def ask_settings():
             break
         server, key = (None, key) if again == "server" else (server, None)
     say("\nTwo optional pages. Press Enter to skip either.")
-    return {"ssid": ssid, "pass": password, "server": server, "key": key, "tz": time_zone(), **ask_extras()}
+    return {"ssid": ssid, "pass": password, "server": server, "key": key, "tz": time_zone(), **ask_extras(town)}
 
 
 def immich_problem(server, key, album):
@@ -365,10 +366,10 @@ def immich_problem(server, key, album):
     return (None, None) if found else ("Immich found no photos to show.", "album")
 
 
-def ask_extras():
+def ask_extras(town=None):
     """The optional pages. Returns only what was answered."""
     s = {}
-    town = input("Town for the weather page, such as Sydney: ").strip()
+    town = town or input("Town for the weather page, such as Sydney: ").strip()
     if town:
         s["town"] = "" if town == "-" else town
     server = input("Immich's address for the picture frame, such as 192.168.1.10:2283: ").strip()
@@ -399,16 +400,40 @@ def ask_extras():
     return s
 
 
-def change_options(board):
+def ask_order():
+    """The order of the pages. Returns nothing when it stays as it is."""
+    say("\nThe pages are stats, containers, usage, weather and photos. The first one you list comes up when the screen starts.")
+    say("Pages you leave out are hidden, except stats. Type - for the usual order.")
+    while True:
+        order = input("Page order, such as photos, weather, stats: ").strip().lower()
+        if order in ("", "-"):
+            return {"pages": ""} if order else {}
+        names = re.split(r"[,\s]+", order.strip(", "))
+        odd = [n for n in names if n not in ("stats", "containers", "usage", "weather", "photos")]
+        if not odd:
+            return {"pages": ", ".join(dict.fromkeys(names))}
+        say(f"There's no page called {odd[0]}.")
+
+
+def change_options(board, town, ask):
     """Changes only what is answered. Everything else on the board stays as it is."""
+    if not ask:
+        change(board, {"town": "" if town == "-" else town})
+        return
     say("\nPress Enter to leave something as it is on the board, or type - to turn a page off.")
     say(f"\nTo start and stop containers from the screen, make a new key with this in Unraid's terminal:\n\n{DROP_KEY}{MAKE_CONTROL_KEY}\n")
     say(f"Or one that can only read:\n\n{DROP_KEY}{MAKE_KEY}\n")
     key = getpass.getpass("Paste the new Unraid key (hidden): ").strip()
-    s = {**({"key": key} if key else {}), **ask_extras()}
+    s = {**({"key": key} if key else {}), **ask_extras(town), **ask_order()}
+    if town:
+        say(f"\nThe weather is set to {town}.")
     if not s:
         say("Nothing to change.")
         return
+    change(board, s)
+
+
+def change(board, s):
     # Settings can only be changed while the board is on its setup screen, so it goes there and back.
     board.send("DASH setup")
     time.sleep(1)
@@ -430,9 +455,9 @@ def save(board, settings):
         raise Stop(f"The board didn't take the settings: {a or 'no answer'}. You can use the steps on its screen instead.")
 
 
-def set_up(board):
+def set_up(board, town):
     while True:
-        s = ask_settings()
+        s = ask_settings(town)
         save(board, s)
         say("Saved. Waiting for the board to connect...")
         time.sleep(3)
@@ -468,7 +493,8 @@ def report(board, seconds):
 def main():
     p = argparse.ArgumentParser(description="Flashes and sets up the Unraid dashboard screen.")
     p.add_argument("--setup", action="store_true", help="only change the settings")
-    p.add_argument("--options", "--key", action="store_true", help="also change the API key, the weather or the picture frame, and keep the rest")
+    p.add_argument("--options", "--key", action="store_true", help="also change the API key, the weather, the picture frame or the page order, and keep the rest")
+    p.add_argument("--town", metavar="TOWN", help="also set the town for the weather, such as \"Sydney, New South Wales\"")
     p.add_argument("--pixel-clock", type=int, choices=range(10, 21), metavar="N", help="only change the panel timing, 10 to 20 MHz")
     p.add_argument("--port", help="serial port to use")
     a = p.parse_args()
@@ -499,10 +525,10 @@ def main():
                 pass
             say("Saved. The screen is restarting." if r == "saved" else f"The board didn't take it: {r or 'no answer'}.")
         elif st == "setup":
-            set_up(board)
-        elif a.options:
+            set_up(board, a.town)
+        elif a.options or a.town:
             say("Your settings were kept.")
-            change_options(board)
+            change_options(board, a.town, a.options)
         elif not a.setup:
             say("Your settings were kept.")
             report(board, 45)

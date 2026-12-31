@@ -25,7 +25,7 @@ python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s
 It finds the board, flashes it, asks for your Wi-Fi, server address and key, checks the key with Unraid, and waits until the dashboard is up. This replaces whatever was on the board.
 
 - **Updating:** run the same command. Your settings are kept.
-- **Changing the key, the weather or the picture frame:** add `--options` at the end. It updates the board too. Press Enter to leave something as it is, or type `-` to turn a page off.
+- **Changing the key, the weather, the picture frame or the page order:** add `--options` at the end. It updates the board too. Press Enter to leave something as it is, or type `-` to turn a page off.
 - **Changing settings:** add `--setup` at the end, or hold a finger still on the screen for 6 seconds and use your phone.
 - **What it changes on your PC:** nothing lasting. It downloads to a temporary folder and removes it. It may ask for sudo to let your user reach the USB port until the board is unplugged. If Fedora's braille service (brltty) has taken the port, it asks before pausing it.
 
@@ -54,8 +54,12 @@ Anyone who can touch the screen can then stop a container. Unraid has no permiss
 
 Both are optional, and `--options` asks for them. They are on the setup page too.
 
-- **Weather** needs only a town. Temperature, chance of rain, UV and wind now, and the next four days, from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), which needs no account. The board sends it the town's name and position, and nothing else.
+- **Weather** needs only a town. To set just that, add `--town "Sydney, New South Wales"` in place of `--options`. Temperature, chance of rain, UV and wind now, and the next four days, from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), which needs no account. The board sends it the town's name and position, and nothing else.
 - **Picture frame** needs your Immich address and a key. In Immich, open Account Settings > API Keys > New API Key, and tick only `asset.read`, `asset.view` and `album.read`. It shows random photos from everywhere, or from one album if you name it. It is made for Immich 3 and uses the preview images Immich already has, so nothing changes there. They have to be JPEG and not progressive, which is Immich's default.
+
+## Page order
+
+`--options` and the setup page both take the order you want to swipe through, such as `photos, weather, stats`. The names are `stats`, `containers`, `usage`, `weather` and `photos`. The first one comes up when the screen starts. Pages you leave out are hidden, except stats, which goes last because it says what is wrong with the server.
 
 ## Using it
 
@@ -63,7 +67,7 @@ Both are optional, and `--options` asks for them. They are on the setup page too
 - **Pages:** swipe sideways, or tap the dots, to go between the pages. They go round, so the last page is one swipe back from the first. A dot turns amber or red when its page has a problem.
 - **Containers:** tap an icon for its state, what it is using, and its Restart, Stop or Start button. Stop and Restart ask you to confirm. Trouble gets a ring, and stopped containers fade.
 - **Usage:** the four containers using the most processor, as a share of the whole server, and the four using the most memory. Tap one to open it. Unraid only measures this while the page is open.
-- **Picture frame:** a new photo every 30 seconds, and a tap skips to the next. It stays up until you swipe away, and the other pages come back to it after a minute. If something needs a look, a strip along the top says so.
+- **Picture frame:** a new photo every 30 seconds, and a tap skips to the next. It stays up until you swipe away, and the other pages come back to it after a minute. Otherwise they go back to the first page. If something needs a look, a strip along the top says so.
 - **Drives:** tap the drives for the full list. Drives that are asleep stay asleep.
 - **Night:** it dims from 22:00 to 06:30, and a touch wakes it for 30 seconds. Change this on the setup page.
 

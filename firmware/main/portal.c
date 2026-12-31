@@ -101,8 +101,12 @@ static esp_err_t on_page(httpd_req_t *r)
     if (*s_cur.immich_key) httpd_resp_sendstr_chunk(r, "<small>Leave empty to keep the saved one.</small>");
     httpd_resp_sendstr_chunk(r, "<label for=l>Immich album</label><input id=l name=album maxlength=63 autocorrect=off value=\"");
     put_escaped(r, s_cur.album);
+    httpd_resp_sendstr_chunk(r, "\"><small>Optional. Empty shows photos from everywhere.</small>"
+                                "<label for=o>Page order</label><input id=o name=pages maxlength=63 autocapitalize=none autocorrect=off "
+                                "placeholder=\"stats, containers, usage, weather, photos\" value=\"");
+    put_escaped(r, s_cur.pages);
     snprintf(b, sizeof b,
-             "\"><small>Optional. Empty shows photos from everywhere.</small>"
+             "\"><small>Optional. The first one comes up when the screen starts. Pages you leave out are hidden, except stats.</small>"
              "<div class=r><div><label for=d>Day brightness %%</label><input id=d name=day type=number min=5 max=100 value=%d></div>"
              "<div><label for=g>Night brightness %%</label><input id=g name=night type=number min=0 max=100 value=%d></div></div>"
              "<div class=r><div><label for=f>Night starts</label><input id=f name=from type=time value=%02d:%02d></div>"
@@ -197,6 +201,7 @@ const char *portal_apply(const char *form)
     address(form, "immich", n.immich);
     secret(form, "ikey", n.immich_key);
     if (field(form, "album", v, sizeof n.album)) strcpy(n.album, v);
+    if (field(form, "pages", v, sizeof n.pages)) strcpy(n.pages, v);
     if (field(form, "ignore", v, sizeof n.ignore)) strcpy(n.ignore, v);
     field(form, "tz", v, sizeof n.tz);
     if (*v) strcpy(n.tz, v);

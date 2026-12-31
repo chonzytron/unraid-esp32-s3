@@ -9,7 +9,7 @@ file(GLOB_RECURSE LVGL_SRC ${LVGL_DIR}/src/*.c)
 file(GLOB UI_SRC ${UI}/*.c ${UI}/fonts/*.c)
 add_executable(preview main.c ${UI_SRC} ${LVGL_SRC} ${CJSON_DIR}/cJSON.c ${MINIZ_DIR}/miniz.c ${MINIZ_DIR}/miniz_tinfl.c ${MINIZ_DIR}/miniz_tdef.c ${MINIZ_DIR}/miniz_zip.c)
 target_include_directories(preview PRIVATE ${CMAKE_SOURCE_DIR} ${UI} ${LVGL_DIR} ${CJSON_DIR} ${MINIZ_DIR})
-target_compile_definitions(preview PRIVATE LV_CONF_INCLUDE_SIMPLE)
+target_compile_definitions(preview PRIVATE LV_CONF_INCLUDE_SIMPLE UI_TEST)
 target_compile_options(preview PRIVATE -O1 -g -fsanitize=address,undefined)
 target_link_options(preview PRIVATE -fsanitize=address,undefined)
 # LVGL multiplies its own "no point" marker while drawing charts, which is harmless

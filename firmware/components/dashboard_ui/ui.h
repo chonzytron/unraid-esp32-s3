@@ -11,6 +11,9 @@ typedef enum { PAGE_STATS, PAGE_CONTAINERS, PAGE_USAGE, PAGE_WEATHER, PAGE_PHOTO
 typedef void (*ui_control_t)(const char *id, act_t act);
 
 void ui_init(void);
+// The order to swipe through, such as "photos, weather, stats". Only the first letters count. Pages left out are
+// hidden, except stats, which goes last. NULL or empty: stats, containers, usage, weather, photos. Call before ui_set_model().
+void ui_set_order(const char *order);
 void ui_set_model(const model_t *m);                   // copies *m
 void ui_set_link(ui_link_t link, const char *server);  // server: address shown when it can't be reached
 void ui_set_connection(const char *signal, bool good, const char *history);  // shown on the Alerts page
