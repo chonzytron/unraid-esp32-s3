@@ -4,7 +4,11 @@
 
 // Kept in the board's own flash (NVS). Entered on the setup page, never in a source file.
 typedef struct {
-    char ssid[33], password[65], server[64];  // server: host or host:port
+    char ssid[33], password[65];
+    char server[112];                         // host, host:port or https://host
+    char key[129];                            // Unraid API key, read-only
+    char ignore[160];                         // drives and containers never to flag, separated by commas
+    char tz[56];                              // time zone in the form setenv("TZ") takes
     uint8_t day, night;                       // backlight, percent. night 0 = screen off
     uint16_t night_from, night_to;            // minutes past midnight
     uint8_t pclk_mhz;                         // panel pixel clock

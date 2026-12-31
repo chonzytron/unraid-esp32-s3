@@ -5,6 +5,7 @@ firmware/sdkconfig.old
 firmware/components/lvgl/
 sim/build/
 sim/out/
+sim/node_modules
 __pycache__/
 # Wi-Fi details live on the board and never in a file. These are here in case you make one.
 .env

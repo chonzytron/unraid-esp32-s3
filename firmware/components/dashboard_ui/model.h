@@ -1,7 +1,14 @@
-// What the helper on the server sends, as plain C data. Shared by the firmware and the PC preview.
+// Everything the screens show, as plain C data. Filled by unraid.c.
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#define BIG EXT_RAM_BSS_ATTR  // keep large things out of the chip's small fast memory
+#else
+#define BIG
+#endif
 
 #define MAX_DRIVES 32
 #define MAX_CONTAINERS 96
@@ -19,14 +26,14 @@ typedef struct {
     float size_tb, free_tb;  // free_tb is -1 for parity
 } drive_t;
 
-typedef struct { char name[30], state[20]; uint8_t level; bool running; } container_t;
-typedef struct { char text[74]; uint8_t level; } issue_t;
+typedef struct { char name[40], state[20], icon[200]; uint8_t level; bool running; } container_t;
+typedef struct { char text[74]; uint8_t level; bool container; } issue_t;
 typedef struct { char text[94], detail[104]; uint8_t level; int64_t at; } note_t;
 
 typedef struct {
     int64_t now;       // UTC seconds, from the server
-    int32_t tz;        // offset from UTC in seconds
     char host[24], version[16], array_state[16];
+    int64_t booted_at;
     uint32_t uptime;
     uint8_t level;
     int n_issues, total_issues;
@@ -42,15 +49,14 @@ typedef struct {
     int n_drives;
     drive_t drives[MAX_DRIVES];
     int cpu_pct, cpu_temp, ram_pct;
-    float ram_used, ram_total, net_rx, net_tx;
+    float ram_used, ram_total;
+    bool have_net;
+    float net_rx, net_tx;  // Mb/s
     bool have_containers;
     int containers_running, containers_total, n_containers;
     container_t containers[MAX_CONTAINERS];
     bool have_ups, ups_on_battery;
-    int ups_charge, ups_minutes;
+    int ups_charge;
     int notes_alert, notes_warn, notes_info, n_notes;
     note_t notes[MAX_NOTES];
 } model_t;
-
-// Returns false, leaving *m unspecified, when the text is not a valid status reply.
-bool model_parse(const char *json, model_t *m);

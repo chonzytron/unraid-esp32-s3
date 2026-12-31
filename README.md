@@ -1,81 +1,73 @@
 # Unraid dashboard for a 5 inch ESP32-S3 screen
 
-An always-on 800 x 480 screen that shows your Unraid server's health at a glance: array space, every drive with its temperature and errors, parity checks, CPU, memory, network, containers, UPS and alerts.
+An always-on 800 x 480 screen that shows your Unraid server's health at a glance: drives, temperatures, parity checks, CPU, memory, network, alerts, and your containers with their icons. It reads Unraid's own API, so nothing is added to the server.
 
 ![Screens](docs/screens.png)
 
 The pictures are drawn by the real screen code from made-up data.
 
-**Board:** Sunton ESP32-8048S050C (ESP32-S3, 16 MB flash, 8 MB PSRAM, ST7262 panel, GT911 capacitive touch).
+**You need:** a Sunton ESP32-8048S050C (ESP32-S3, 16 MB flash, 8 MB PSRAM, capacitive touch), a USB-C cable that carries data, and Unraid 7.2 or later.
 
-## 1. Server
+## Flash it (Fedora and other Linux)
 
-Paste this in the Unraid terminal:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/main/server/install.sh | bash
-```
-
-It prints the server address you need in step 3. Run it again at any time to update. To stop it flagging something, name it before `bash`: `| IGNORE="Parity 2,radarr" bash`.
-
-## 2. Flash the board
-
-Download [`prebuilt/unraid-dashboard-full.bin`](prebuilt/unraid-dashboard-full.bin) and connect the board by USB-C.
-
-**In a browser (Chrome, Chromium or Edge):** open [Espressif's web flasher](https://espressif.github.io/esptool-js/), press Connect, pick the USB serial port, choose the file, set the flash address to `0x0`, and press Program.
-
-**Or in a terminal:**
+**1. Make a read-only key.** Paste this in Unraid's terminal. It prints the key.
 
 ```bash
-uvx esptool --chip esp32s3 --baud 460800 write-flash 0x0 unraid-dashboard-full.bin
+unraid-api apikey --create --name "ESP32 Dashboard" --permissions "ARRAY:READ_ANY,DOCKER:READ_ANY,INFO:READ_ANY,NOTIFICATIONS:READ_ANY" --json | cut -d'"' -f4
 ```
 
-This replaces whatever is on the board. If it can't connect, hold **BOOT**, tap **RST**, release BOOT and try again.
+**2. Flash and set up.** Plug the board into your PC and paste this there:
 
-For later updates, flash `prebuilt/unraid-dashboard.bin` at `0x10000` instead, which keeps your settings.
+```bash
+python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/main/flash.py)
+```
 
-## 3. Set up
+It finds the board, flashes it, asks for your Wi-Fi, server address and key, checks the key with Unraid, and waits until the dashboard is up. This replaces whatever was on the board.
 
-The screen shows a QR code. Scan it, and the setup page opens on your phone. Enter your Wi-Fi (2.4 GHz), the server address, brightness and night hours. They are stored on the board only.
+- **Updating:** run the same command. Your settings are kept.
+- **Changing settings:** add `--setup` at the end, or hold a finger still on the screen for 6 seconds and use your phone.
+- **What it changes on your PC:** nothing lasting. It downloads to a temporary folder and removes it. It may ask for sudo to let your user reach the USB port until the board is unplugged. If Fedora's braille service (brltty) has taken the port, it asks before pausing it.
 
-To change them later, hold a finger still on the screen for 6 seconds.
+<details><summary>Without the script</summary>
+
+Flash [`prebuilt/unraid-dashboard-full.bin`](prebuilt/unraid-dashboard-full.bin) at address `0x0` with [Espressif's web flasher](https://espressif.github.io/esptool-js/) in Chrome, Chromium or Edge. The screen then shows a QR code that opens the setup page on your phone. Flashing this way clears the board's settings.
+</details>
 
 ## Using it
 
-- The top bar is the verdict: dark is fine, amber needs a look, red is urgent.
-- Tap the bar for alerts, a drive for the drive list, or Containers for the container list. It goes back by itself after a minute.
-- At night it dims (22:00 to 06:30, 8% by default). A touch wakes it for 30 seconds.
-- Drives that are asleep stay asleep. The helper reads files Unraid already keeps in memory.
-- When the array is stopped, Unraid stops Docker too, so the screen says it can't reach the server.
+- **Top bar:** dark is fine, amber needs a look, red is urgent. Tap it for the alerts.
+- **Pages:** swipe sideways, or tap the dots, to go between stats and containers. A dot turns amber or red when its page has a problem.
+- **Containers:** tap an icon to see its name and state. Trouble gets a ring, and stopped containers fade.
+- **Drives:** tap the drives for the full list. Drives that are asleep stay asleep.
+- **Night:** it dims from 22:00 to 06:30, and a touch wakes it for 30 seconds. Change this on the setup page.
 
-What gets flagged: disabled, missing or rebuilding drives, read errors, bad-sector counts you haven't acknowledged in Unraid, hot drives (45/55 °C, SSDs 60/70 °C), a pool over 90% or an array over 95% full, parity errors, unhealthy containers or ones that crashed in the last day, unread Unraid alerts, and the UPS on battery.
+What gets flagged: disabled, missing or rebuilding drives, read errors, hot drives (45/55 °C, SSDs 60/70 °C), a pool over 90% or an array over 95% full, parity errors, unhealthy containers or ones that crashed, and unread Unraid alerts, which include SMART warnings. To stop it flagging something, name it under "Never flag" on the setup page.
+
+**Depends on your Unraid API version:** the network graph needs 4.35 or later (before that you get a CPU graph), and the CPU temperature needs one newer than 4.25. The screen copes without either. For UPS alerts, add `CONFIG:READ_ANY` to the key's permissions. That also lets the key read Unraid's settings, so leave it out if you have no UPS.
+
+**Icons** come from the addresses in your container templates. The board downloads each one once and keeps it. It reads PNG only, which nearly all are. Anything else gets a coloured letter.
+
+## Security
+
+- The key can only read, and only the four things above.
+- It is stored in the board's flash, not encrypted. Someone holding the board could copy it. If the board is lost, delete the key in Unraid under Settings > Management Access > API Keys.
+- The key is never shown again, logged, or sent anywhere but the address you entered. Icon downloads don't carry it.
+- With a plain address like `192.168.1.10`, the key crosses your home network unencrypted. If Unraid gives you an `https://...myunraid.net` address, enter that instead and the connection is encrypted and checked.
+- The board has no web page of its own except during setup, on its own password-protected Wi-Fi.
 
 ## Something looks wrong
 
 | You see | Try |
 |---|---|
-| Blank, but the backlight is on | The setup page still works. The board prints its Wi-Fi name and password over USB: run `uvx --from pyserial pyserial-miniterm /dev/ttyUSB0 115200`, tap RST, join that Wi-Fi, open `http://192.168.4.1`, and under "Picture shifted or flickering?" try a pixel clock of 15, then 14. |
+| Blank, but the backlight is on | Run the flash command with `--pixel-clock 15` at the end, then 14. |
 | No backlight at all | Try another USB-C cable and a 5 V, 1 A or stronger supply. |
 | Red and blue swapped, or odd colours | The board isn't this model. Swap the blue and red groups in `data_gpio_nums` in `firmware/main/board.c` and rebuild. |
-| Picture shifted or flickering | Same pixel clock setting, on the setup page. |
-| Touch does nothing | The USB log says "No GT911 touch found" on the R (resistive) and N (no touch) boards. The dashboard still works there, without touch. |
-| No serial port on Fedora | Run `sudo usermod -aG dialout $USER` and log in again. If the port appears and vanishes, `brltty` is taking it: `sudo dnf remove brltty`. |
-| "Can't reach" your server | Open `http://SERVER-IP:8788/status` on your phone. If that fails, run `docker logs unraid-dash`. Give the server a fixed IP in your router. |
+| Picture shifted or flickering | The same. It is on the setup page too. 16 is normal. |
+| Touch does nothing | The model on the back ends in R (resistive) or N (no touch) rather than C. The stats page still works. |
+| "Can't reach" your server | Give the server a fixed IP in your router, and check the address with `--setup`. |
+| "API key refused" or "needs access" | Delete the key in Unraid, make it again with the command above, and enter it with `--setup`. |
 
-**Which board is it?** The model is printed on the back. C at the end is capacitive touch, R is resistive, N has none.
-
-## How it works
-
-The board asks a small helper on the server for one JSON reply every 5 seconds. The helper is a single Python file with no dependencies, in two containers:
-
-- `unraid-dash` answers the screen on port 8788. It has no access to Docker, all its mounts are read-only, and it has no command that changes anything.
-- `unraid-dash-gate` reads container names and states from Docker. It has no network at all.
-
-Anyone on your home network can open the status page, so don't forward the port on your router. It shows drive models, container names and alert text, but no passwords or keys.
-
-**Why not Unraid's own API?** It works, but it is built in only from Unraid 7.2 (earlier versions need the Connect plugin), it needs an API key stored on the board, and a change in it would mean reflashing. The files the helper reads are the ones Unraid's own web page uses, on every version.
-
-### Board details
+## Board details
 
 | Signal | GPIO |
 |---|---|
@@ -96,7 +88,6 @@ Porches 8, pulses 4 in both directions, pixel clock 16 MHz on the falling edge. 
 
 It needs only Docker and git. It uses ESP-IDF 5.4.2 in Espressif's own image and LVGL 9.4.0, both pinned.
 
-- Server tests: `cd server && python3 -m unittest test_server`
-- Screen previews without a board: build `sim/` with CMake (`-DCJSON_DIR=` a folder with cJSON), then `python3 sim/render.py`
+To see the screens without a board, build `sim/` with CMake (`-DCJSON_DIR=` cJSON, `-DMINIZ_DIR=` miniz 3.0.2), run `npm install --prefix sim graphql` and `python3 sim/make_icons.py sim/out/icons`, then `python3 sim/render.py generated-schema.graphql` with the schema file from [unraid/api](https://github.com/unraid/api).
 
 The typeface is [Barlow](https://github.com/jpt/barlow), under the SIL Open Font License.

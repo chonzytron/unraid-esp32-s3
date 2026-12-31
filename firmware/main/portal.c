@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -31,6 +32,20 @@ static const char PAGE_HEAD[] =
     "summary{margin-top:1.4rem;cursor:pointer}</style>"
     "<h1>Dashboard setup</h1><form method=post action=/save>"
     "<label for=s>Wi-Fi name</label><input id=s name=ssid list=n maxlength=32 required autocapitalize=none autocorrect=off value=\"";
+
+// Works out the phone's time zone, daylight saving included, in the form the board's clock takes.
+// Perth gives <+08>-8 and Sydney gives <+10>-10<+11>-11,M10.1.0/2:00,M4.1.0/3:00
+static const char TZ_SCRIPT[] =
+    "<script>(function(){"
+    "function p(n){return(n<10?'0':'')+n}"
+    "function z(o){var a=Math.abs(o),h=a/60|0,m=a%60;return'<'+(o>0?'-':'+')+p(h)+(m?p(m):'')+'>'+(o<0?'-':'')+h+(m?':'+p(m):'')}"
+    "function r(t,o){var d=new Date(t-o*6e4),n=d.getUTCDate(),l=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();"
+    "return',M'+(d.getUTCMonth()+1)+'.'+(n+7>l?5:Math.ceil(n/7))+'.'+d.getUTCDay()+'/'+d.getUTCHours()+':'+p(d.getUTCMinutes())}"
+    "var y=new Date().getFullYear(),c=[],o=new Date(Date.UTC(y,0,1)).getTimezoneOffset(),t,n;"
+    "for(t=Date.UTC(y,0,1);t<Date.UTC(y+1,0,1);t+=18e5){n=new Date(t).getTimezoneOffset();if(n!=o)c.push([t,o,n]);o=n}"
+    "var v=z(new Date().getTimezoneOffset());"
+    "if(c.length==2){var s=c[0][2]<c[0][1]?c[0]:c[1],e=s==c[0]?c[1]:c[0];v=z(s[1])+z(s[2])+r(s[0],s[1])+r(e[0],e[1])}"
+    "document.getElementById('z').value=v})()</script>";
 
 static void put_escaped(httpd_req_t *r, const char *s)
 {
@@ -64,11 +79,18 @@ static esp_err_t on_page(httpd_req_t *r)
     httpd_resp_sendstr_chunk(r, "</datalist><small>2.4 GHz only. The board can't see 5 GHz networks.</small>"
                                 "<label for=p>Wi-Fi password</label><input id=p name=pass type=password maxlength=64 autocomplete=off>");
     if (*s_cur.password) httpd_resp_sendstr_chunk(r, "<small>Leave empty to keep the saved one.</small>");
-    httpd_resp_sendstr_chunk(r, "<label for=v>Server address</label><input id=v name=server maxlength=63 required "
+    httpd_resp_sendstr_chunk(r, "<label for=v>Server address</label><input id=v name=server maxlength=111 required "
                                 "autocapitalize=none autocorrect=off placeholder=192.168.1.10 value=\"");
     put_escaped(r, s_cur.server);
+    httpd_resp_sendstr_chunk(r, "\"><small>The address you open Unraid at. Start it with https:// if yours needs that.</small>"
+                                "<label for=a>Unraid API key</label><input id=a name=key type=password maxlength=128 autocomplete=off>");
+    httpd_resp_sendstr_chunk(r, *s_cur.key ? "<small>Leave empty to keep the saved one.</small>"
+                                           : "<small>Use a read-only key. The README has the one command that makes it.</small>");
+    httpd_resp_sendstr_chunk(r, "<label for=i>Never flag</label><input id=i name=ignore maxlength=159 autocapitalize=none autocorrect=off "
+                                "placeholder=\"disk3, old-container\" value=\"");
+    put_escaped(r, s_cur.ignore);
     snprintf(b, sizeof b,
-             "\"><small>Your Unraid server's IP address. Port 8788 is used unless you add another.</small>"
+             "\"><small>Optional. Drives and containers to ignore, with commas between.</small>"
              "<div class=r><div><label for=d>Day brightness %%</label><input id=d name=day type=number min=5 max=100 value=%d></div>"
              "<div><label for=g>Night brightness %%</label><input id=g name=night type=number min=0 max=100 value=%d></div></div>"
              "<div class=r><div><label for=f>Night starts</label><input id=f name=from type=time value=%02d:%02d></div>"
@@ -76,9 +98,10 @@ static esp_err_t on_page(httpd_req_t *r)
              "<small>Night brightness 0 turns the screen off. A touch wakes it for 30 seconds.</small>"
              "<details><summary>Picture shifted or flickering?</summary><label for=k>Pixel clock, MHz</label>"
              "<input id=k name=pclk type=number min=10 max=20 value=%d><small>16 is normal. Try 14 or 15.</small></details>"
-             "<button>Save</button></form>",
+             "<input type=hidden name=tz id=z><button>Save</button></form>",
              s_cur.day, s_cur.night, s_cur.night_from / 60, s_cur.night_from % 60, s_cur.night_to / 60, s_cur.night_to % 60, s_cur.pclk_mhz);
     httpd_resp_sendstr_chunk(r, b);
+    httpd_resp_sendstr_chunk(r, TZ_SCRIPT);
     return httpd_resp_sendstr_chunk(r, NULL);
 }
 
@@ -126,9 +149,41 @@ static void restart_later(void *arg)
     esp_restart();
 }
 
+const char *portal_apply(const char *form)
+{
+    char v[200];
+    settings_t n = s_cur;
+    field(form, "ssid", v, sizeof n.ssid);
+    if (*v) strcpy(n.ssid, v);
+    field(form, "pass", v, sizeof n.password);
+    if (*v || strcmp(n.ssid, s_cur.ssid)) strcpy(n.password, v);  // empty keeps the old one, for the same network
+    field(form, "server", v, sizeof v);
+    // Accept a pasted address: keep https://, and drop http://, spaces and anything after a slash.
+    char *a = v + strspn(v, " "), *p = strstr(a, "://");
+    p = p ? p + 3 : a;
+    p[strcspn(p, "/ ")] = 0;
+    if (*p) snprintf(n.server, sizeof n.server, "%s%.103s", strncasecmp(a, "https://", 8) ? "" : "https://", p);
+    field(form, "key", v, sizeof n.key);
+    a = v + strspn(v, " ");
+    a[strcspn(a, " \r\n")] = 0;
+    if (*a) memmove(n.key, a, strlen(a) + 1);
+    if (field(form, "ignore", v, sizeof n.ignore)) strcpy(n.ignore, v);
+    field(form, "tz", v, sizeof n.tz);
+    if (*v) strcpy(n.tz, v);
+    n.day = number(form, "day", 5, 100, n.day);
+    n.night = number(form, "night", 0, 100, n.night);
+    n.night_from = clock_minutes(form, "from", n.night_from);
+    n.night_to = clock_minutes(form, "to", n.night_to);
+    n.pclk_mhz = number(form, "pclk", 10, 20, n.pclk_mhz);
+    if (!*n.ssid || !*n.key || !*n.server) return "Wi-Fi name, server address and API key are all needed";
+    settings_save(&n);
+    xTaskCreate(restart_later, "restart", 2048, NULL, 5, NULL);
+    return NULL;
+}
+
 static esp_err_t on_save(httpd_req_t *r)
 {
-    char body[1024], v[80];
+    static char body[2048];  // one request at a time
     if (r->content_len >= sizeof body) return httpd_resp_send_err(r, HTTPD_413_CONTENT_TOO_LARGE, "Too long");
     int got = 0;
     while (got < r->content_len) {
@@ -138,30 +193,11 @@ static esp_err_t on_save(httpd_req_t *r)
         got += n;
     }
     body[got] = 0;
-
-    settings_t n = s_cur;
-    field(body, "ssid", n.ssid, sizeof n.ssid);
-    field(body, "pass", v, sizeof n.password);
-    if (*v || strcmp(n.ssid, s_cur.ssid)) strcpy(n.password, v);  // empty keeps the old one, for the same network
-    field(body, "server", v, sizeof v);
-    // Accept a pasted address: drop http://, spaces and anything after a slash.
-    char *p = strstr(v, "://");
-    p = p ? p + 3 : v;
-    while (*p == ' ') p++;
-    p[strcspn(p, "/ ")] = 0;
-    snprintf(n.server, sizeof n.server, "%.63s", p);
-    n.day = number(body, "day", 5, 100, n.day);
-    n.night = number(body, "night", 0, 100, n.night);
-    n.night_from = clock_minutes(body, "from", n.night_from);
-    n.night_to = clock_minutes(body, "to", n.night_to);
-    n.pclk_mhz = number(body, "pclk", 10, 20, n.pclk_mhz);
-    if (!*n.ssid || !*n.server) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Wi-Fi name and server address are both needed");
-    settings_save(&n);
+    const char *wrong = portal_apply(body);
+    if (wrong) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, wrong);
     httpd_resp_set_type(r, "text/html");
-    httpd_resp_sendstr(r, "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-                          "<body style='font:18px system-ui;padding:2rem'><h1>Saved</h1><p>The screen is restarting. You can close this page.");
-    xTaskCreate(restart_later, "restart", 2048, NULL, 5, NULL);
-    return ESP_OK;
+    return httpd_resp_sendstr(r, "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+                                 "<body style='font:18px system-ui;padding:2rem'><h1>Saved</h1><p>The screen is restarting. You can close this page.");
 }
 
 // Answers every DNS question with our own address, so the setup page opens by itself.

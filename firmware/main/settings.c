@@ -17,6 +17,9 @@ void settings_load(settings_t *s)
     get_str(h, "ssid", s->ssid, sizeof s->ssid);
     get_str(h, "pass", s->password, sizeof s->password);
     get_str(h, "server", s->server, sizeof s->server);
+    get_str(h, "key", s->key, sizeof s->key);
+    get_str(h, "ignore", s->ignore, sizeof s->ignore);
+    get_str(h, "tz", s->tz, sizeof s->tz);
     nvs_get_u8(h, "day", &s->day);
     nvs_get_u8(h, "night", &s->night);
     nvs_get_u16(h, "from", &s->night_from);
@@ -33,6 +36,9 @@ void settings_save(const settings_t *s)
     ESP_ERROR_CHECK(nvs_set_str(h, "ssid", s->ssid));
     ESP_ERROR_CHECK(nvs_set_str(h, "pass", s->password));
     ESP_ERROR_CHECK(nvs_set_str(h, "server", s->server));
+    ESP_ERROR_CHECK(nvs_set_str(h, "key", s->key));
+    ESP_ERROR_CHECK(nvs_set_str(h, "ignore", s->ignore));
+    ESP_ERROR_CHECK(nvs_set_str(h, "tz", s->tz));
     ESP_ERROR_CHECK(nvs_set_u8(h, "day", s->day));
     ESP_ERROR_CHECK(nvs_set_u8(h, "night", s->night));
     ESP_ERROR_CHECK(nvs_set_u16(h, "from", s->night_from));

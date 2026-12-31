@@ -1,4 +1,4 @@
 idf_component_register(
-    SRCS "model.c" "ui.c" "fonts/font_s.c" "fonts/font_m.c" "fonts/font_l.c" "fonts/font_xl.c"
+    SRCS "unraid.c" "ui.c" "icon.c" "icons.c" "fonts/font_s.c" "fonts/font_m.c" "fonts/font_l.c" "fonts/font_xl.c"
     INCLUDE_DIRS "."
-    REQUIRES lvgl json)
+    REQUIRES lvgl json esp_rom)

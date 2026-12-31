@@ -1,7 +1,13 @@
 // Unraid dashboard for the Sunton ESP32-8048S050C.
-// One task draws the screen. One task asks the server for its status every 5 seconds.
+// One task draws the screen. One task asks Unraid for its status every 5 seconds.
+// One task fetches container icons.
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <time.h>
 #include "board.h"
+#include "cJSON.h"
+#include "esp_crt_bundle.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
@@ -13,14 +19,17 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "icon_store.h"
 #include "nvs_flash.h"
 #include "portal.h"
 #include "settings.h"
 #include "ui.h"
+#include "unraid.h"
+#include "usb.h"
 
 #define POLL_MS 5000
-#define REPLY_MAX (48 * 1024)
-#define LOST_AFTER_US (20 * 1000000LL)
+#define REPLY_MAX (512 * 1024)
+#define LOST_AFTER_US (18 * 1000000LL)
 #define WAKE_MS 30000
 #define HOLD_FOR_SETUP_S 6
 #define SETUP_IDLE_S 600
@@ -37,10 +46,12 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
     else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         if (s_online) ESP_LOGW(TAG, "Wi-Fi lost, reason %d", ((wifi_event_sta_disconnected_t *)data)->reason);
         s_online = false;
+        usb_state("nowifi %d", ((wifi_event_sta_disconnected_t *)data)->reason);
         s_retry = true;  // fetch_task tries again at its next turn, so attempts stay 5 s apart
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ESP_LOGI(TAG, "Connected, address " IPSTR, IP2STR(&((ip_event_got_ip_t *)data)->ip_info.ip));
         s_online = true;
+        usb_state("wifi");
     }
 }
 
@@ -57,49 +68,109 @@ static void wifi_start(void)
     ESP_ERROR_CHECK(esp_wifi_start());
 }
 
-// Reads the whole reply into buf. Returns its length, or -1.
-static int fetch(const char *url, char *buf)
+// "Thu, 31 Dec 2026 02:40:00 GMT" to UTC seconds. The board has no clock of its own, so it uses the server's.
+static int64_t parse_date(const char *s)
 {
-    const esp_http_client_config_t cfg = {.url = url, .timeout_ms = 4000, .buffer_size = 2048};
-    esp_http_client_handle_t h = esp_http_client_init(&cfg);
-    int n = -1;
-    if (h && esp_http_client_open(h, 0) == ESP_OK && esp_http_client_fetch_headers(h) >= 0 &&
-        esp_http_client_get_status_code(h) == 200) {
-        n = esp_http_client_read_response(h, buf, REPLY_MAX - 1);
-        if (n >= 0) buf[n] = 0;
-        if (!esp_http_client_is_complete_data_received(h)) n = -1;
+    static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    char mon[4];
+    int d, y, h, m, sec;
+    if (sscanf(s, "%*3s, %d %3s %d %d:%d:%d", &d, mon, &y, &h, &m, &sec) != 6) return 0;
+    const char *at = strstr(months, mon);
+    if (!at) return 0;
+    int mo = (at - months) / 3 + 1;
+    y -= mo <= 2;  // days since 1970, counting years from March
+    int64_t days = 365LL * y + y / 4 - y / 100 + y / 400 + (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1 - 719468;
+    return days * 86400 + h * 3600 + m * 60 + sec;
+}
+
+typedef struct { esp_http_client_handle_t http; char *reply; int len; bool too_big; int64_t date; } api_t;
+
+static esp_err_t on_http(esp_http_client_event_t *e)
+{
+    api_t *a = e->user_data;
+    if (e->event_id == HTTP_EVENT_ON_HEADER && !strcasecmp(e->header_key, "Date")) a->date = parse_date(e->header_value);
+    else if (e->event_id == HTTP_EVENT_ON_DATA) {
+        if (a->len + e->data_len >= REPLY_MAX) a->too_big = true;
+        else memcpy(a->reply + a->len, e->data, e->data_len), a->len += e->data_len;
     }
-    if (h) esp_http_client_cleanup(h);
-    return n;
+    return ESP_OK;
+}
+
+static void api_init(api_t *a)
+{
+    char url[140];
+    snprintf(url, sizeof url, "%s%s/graphql", strncmp(s_set.server, "https://", 8) ? "http://" : "", s_set.server);
+    a->reply = heap_caps_malloc(REPLY_MAX, MALLOC_CAP_SPIRAM);
+    // Redirects are off, so the key only ever goes to the address on the setup page.
+    const esp_http_client_config_t c = {
+        .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 6000, .buffer_size = 4096, .disable_auto_redirect = true,
+        .max_authorization_retries = -1, .keep_alive_enable = true, .crt_bundle_attach = esp_crt_bundle_attach, .event_handler = on_http, .user_data = a,
+    };
+    a->http = esp_http_client_init(&c);
+    assert(a->reply && a->http);
+    esp_http_client_set_header(a->http, "Content-Type", "application/json");
+    esp_http_client_set_header(a->http, "x-api-key", s_set.key);
+}
+
+// Sends one query to Unraid. See unraid_post_t.
+static int post(void *ctx, const char *body, const char **reply, int64_t *date)
+{
+    api_t *a = ctx;
+    esp_err_t e = ESP_FAIL;
+    esp_http_client_set_post_field(a->http, body, strlen(body));
+    for (int go = 0; go < 2 && e != ESP_OK; go++) {  // again on a new connection, in case the server had closed the old one
+        a->len = 0, a->too_big = false, a->date = 0;
+        e = esp_http_client_perform(a->http);
+        if (e != ESP_OK) esp_http_client_close(a->http);
+    }
+    a->reply[a->len] = 0;
+    *reply = a->reply;
+    *date = a->date;
+    if (e != ESP_OK) return -1;
+    if (a->too_big) {
+        ESP_LOGW(TAG, "Reply too large");
+        a->reply[0] = 0;
+    }
+    return esp_http_client_get_status_code(a->http);
+}
+
+static ui_link_t link_for(unraid_result_t r)
+{
+    return r == UNRAID_KEY_REFUSED ? LINK_KEY_REFUSED : r == UNRAID_DENIED ? LINK_DENIED : r == UNRAID_HTTPS ? LINK_HTTPS
+           : r == UNRAID_NOT_API ? LINK_NOT_API : LINK_NO_SERVER;
 }
 
 static void fetch_task(void *arg)
 {
-    char url[96];
-    snprintf(url, sizeof url, "http://%s%s/status", s_set.server, strchr(s_set.server, ':') ? "" : ":8788");
-    char *buf = heap_caps_malloc(REPLY_MAX, MALLOC_CAP_SPIRAM);
-    model_t *m = heap_caps_malloc(sizeof *m, MALLOC_CAP_SPIRAM);
-    assert(buf && m);
+    static api_t api;
+    api_init(&api);
+    unraid_t *u = unraid_new(post, &api, s_set.ignore);
+    assert(u);
     int64_t last_ok = esp_timer_get_time();
+    const char *host = strstr(s_set.server, "://") ? strstr(s_set.server, "://") + 3 : s_set.server;
     for (;;) {
-        bool ok = false;
+        unraid_result_t r = UNRAID_NO_REPLY;
         if (s_retry) {
             s_retry = false;
             esp_wifi_connect();
         } else if (s_online) {
-            int n = fetch(url, buf);
-            ok = n > 0 && model_parse(buf, m);
-            if (!ok) ESP_LOGW(TAG, "No usable reply from %s", url);
+            r = unraid_poll(u, (uint32_t)(esp_timer_get_time() / 1000));
+            if (r != UNRAID_OK) ESP_LOGW(TAG, "Unraid: result %d %s", r, unraid_detail(u));
+            if (r == UNRAID_OK) usb_state("ok %s", unraid_model(u)->host);
+            else usb_state("unraid %d %s", r, unraid_detail(u));
         }
-        if (ok) last_ok = esp_timer_get_time();
+        if (r == UNRAID_OK) last_ok = esp_timer_get_time();
         bool lost = esp_timer_get_time() - last_ok > LOST_AFTER_US;
         xSemaphoreTake(s_ui, portMAX_DELAY);
-        if (ok) ui_set_model(m);
-        else if (lost) ui_set_link(s_online ? LINK_NO_SERVER : LINK_NO_WIFI, s_set.server);
+        if (r == UNRAID_OK) ui_set_model(unraid_model(u));
+        else if (lost) ui_set_link(s_online ? link_for(r) : LINK_NO_WIFI, host);
         xSemaphoreGive(s_ui);
+        if (r == UNRAID_OK && unraid_icons_due(u)) icon_store_want(unraid_model(u));
         vTaskDelay(pdMS_TO_TICKS(POLL_MS));
     }
 }
+
+static void *big_malloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); }
 
 static void update_backlight(void)
 {
@@ -141,8 +212,13 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(e);
     settings_load(&s_set);
-    s_in_setup = settings_take_setup_request() || !*s_set.ssid || !*s_set.server;
+    s_in_setup = settings_take_setup_request() || !*s_set.ssid || !*s_set.server || !*s_set.key;
+    setenv("TZ", *s_set.tz ? s_set.tz : "UTC0", 1);
+    tzset();
+    const cJSON_Hooks big = {.malloc_fn = big_malloc, .free_fn = heap_caps_free};
+    cJSON_InitHooks((cJSON_Hooks *)&big);  // replies can be large, so they are taken apart in the large memory
 
+    usb_start(s_in_setup);
     board_init(s_set.pclk_mhz);
     ui_init();
     s_ui = xSemaphoreCreateMutex();
@@ -156,10 +232,12 @@ void app_main(void)
         char ssid[32], pass[12];
         portal_start(&s_set, ssid, pass);
         ui_show_setup(ssid, pass, "http://192.168.4.1");
+        usb_state("setup");
     }
     xTaskCreatePinnedToCore(ui_task, "ui", 16384, NULL, 4, NULL, 1);
     if (!s_in_setup) {
         wifi_start();
-        xTaskCreatePinnedToCore(fetch_task, "fetch", 8192, NULL, 3, NULL, 0);
+        icon_store_start(s_ui);
+        xTaskCreatePinnedToCore(fetch_task, "fetch", 10240, NULL, 3, NULL, 0);
     }
 }
