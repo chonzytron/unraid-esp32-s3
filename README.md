@@ -86,7 +86,7 @@ Porches 8, pulses 4 in both directions, pixel clock 16 MHz on the falling edge. 
 ./firmware/build.sh
 ```
 
-It needs only Docker and git. It uses ESP-IDF 5.4.2 in Espressif's own image and LVGL 9.4.0, both pinned.
+It needs only Docker and git. It uses ESP-IDF 5.4.2 in Espressif's own image and LVGL 9.4.0, both pinned, with one display fix from a later ESP-IDF (`firmware/rgb_panel.patch`).
 
 To see the screens without a board, build `sim/` with CMake (`-DCJSON_DIR=` cJSON, `-DMINIZ_DIR=` miniz 3.0.2), run `npm install --prefix sim graphql` and `python3 sim/make_icons.py sim/out/icons`, then `python3 sim/render.py generated-schema.graphql` with the schema file from [unraid/api](https://github.com/unraid/api).
 

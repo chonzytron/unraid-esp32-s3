@@ -203,6 +203,13 @@ static void ui_task(void *arg)
     }
 }
 
+static void board_task(void *main_task)
+{
+    board_init(s_set.pclk_mhz);
+    xTaskNotifyGive(main_task);
+    vTaskDelete(NULL);
+}
+
 void app_main(void)
 {
     esp_err_t e = nvs_flash_init();
@@ -219,7 +226,10 @@ void app_main(void)
     cJSON_InitHooks((cJSON_Hooks *)&big);  // replies can be large, so they are taken apart in the large memory
 
     usb_start(s_in_setup);
-    board_init(s_set.pclk_mhz);
+    // The panel needs its interrupt served within a millisecond. Interrupts stay on the core that sets
+    // them up, so this runs on core 1, away from Wi-Fi.
+    xTaskCreatePinnedToCore(board_task, "board", 8192, xTaskGetCurrentTaskHandle(), 5, NULL, 1);
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     ui_init();
     s_ui = xSemaphoreCreateMutex();
 
