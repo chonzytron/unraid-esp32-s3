@@ -92,6 +92,7 @@ int main(int argc, char **argv)
         lv_timer_handler();
     }
     if (!strcmp(page, "text")) return print(unraid_model(u), r, unraid_detail(u)), free(u), 0;
+    ui_set_connection("Wi-Fi signal good (-58 dBm)", true, "2 drops since the screen started. Last: 2:14 for 48 s, no answer in 10 s");
     ui_show_page(!strcmp(page, "drives") ? PAGE_DRIVES : !strcmp(page, "containers") ? PAGE_CONTAINERS : !strcmp(page, "alerts") ? PAGE_ALERTS : PAGE_STATS);
     if (!strcmp(page, "lost")) ui_set_link(LINK_NO_SERVER, "192.168.1.10");
     if (!strcmp(page, "nowifi")) ui_set_link(LINK_NO_WIFI, "192.168.1.10");

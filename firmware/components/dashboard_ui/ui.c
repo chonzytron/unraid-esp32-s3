@@ -45,7 +45,8 @@ static BIG model_t s_m;
 static bool s_have_model;
 static uint32_t s_model_tick;
 static ui_link_t s_link = LINK_STARTING;
-static char s_server[72];
+static char s_server[72], s_signal[60], s_history[120];
+static bool s_signal_good;
 static ui_page_t s_page;
 static int s_sheet;         // which page of container icons
 static int s_picked = -1;   // the container whose name is showing
@@ -530,7 +531,7 @@ static void build_drives(void)
 
 static int alert_row(int y, int level, const char *t)
 {
-    char b[100];
+    char b[130];
     snprintf(b, sizeof b, "%s", t);
     if (b[0] >= 'a' && b[0] <= 'z') b[0] -= 32;
     lv_obj_t *l = lv_label_create(s_list);
@@ -552,10 +553,12 @@ static void build_alerts(void)
     int y = 0;
     for (int i = 0; i < s_m.n_issues; i++) y = alert_row(y, s_m.issues[i].level, s_m.issues[i].text);
     if (!s_m.n_issues) y = alert_row(y, LVL_OK, "Nothing needs you right now");
-    if (!s_m.n_notes) return;
-    text(s_list, &font_s, C_MUTED, 0, y + 14, 740, "Unread in Unraid");
-    y += 54;
+    if (s_m.n_notes) text(s_list, &font_s, C_MUTED, 0, y + 14, 740, "Unread in Unraid"), y += 54;
     for (int i = 0; i < s_m.n_notes; i++) y = alert_row(y, s_m.notes[i].level, s_m.notes[i].text);
+    if (!*s_signal) return;
+    text(s_list, &font_s, C_MUTED, 0, y + 14, 740, "This screen's connection");
+    y = alert_row(y + 54, s_signal_good ? LVL_OK : LVL_WARN, s_signal);
+    alert_row(y, LVL_OK, s_history);
 }
 
 static void build_list(void)
@@ -714,6 +717,13 @@ void ui_set_link(ui_link_t link, const char *server)
     lv_obj_set_style_opa(s_stats, LV_OPA_30, 0);
     lv_obj_set_style_opa(s_grid, LV_OPA_30, 0);
     update_band();
+}
+
+void ui_set_connection(const char *signal, bool good, const char *history)
+{
+    snprintf(s_signal, sizeof s_signal, "%s", signal);
+    snprintf(s_history, sizeof s_history, "%s", history);
+    s_signal_good = good;
 }
 
 void ui_icons_changed(void)

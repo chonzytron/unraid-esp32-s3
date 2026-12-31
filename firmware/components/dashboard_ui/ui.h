@@ -11,6 +11,7 @@ typedef enum { PAGE_STATS, PAGE_CONTAINERS, PAGE_DRIVES, PAGE_ALERTS } ui_page_t
 void ui_init(void);
 void ui_set_model(const model_t *m);                   // copies *m
 void ui_set_link(ui_link_t link, const char *server);  // server: address shown when it can't be reached
+void ui_set_connection(const char *signal, bool good, const char *history);  // shown on the Alerts page
 void ui_icons_changed(void);                           // after icons_put()
 void ui_show_setup(const char *ssid, const char *password, const char *url);
 void ui_show_page(ui_page_t page);

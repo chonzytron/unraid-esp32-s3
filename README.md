@@ -64,7 +64,7 @@ What gets flagged: disabled, missing or rebuilding drives, read errors, hot driv
 | Red and blue swapped, or odd colours | The board isn't this model. Swap the blue and red groups in `data_gpio_nums` in `firmware/main/board.c` and rebuild. |
 | Picture shifted or flickering | The same. It is on the setup page too. 16 is normal. |
 | Touch does nothing | The model on the back ends in R (resistive) or N (no touch) rather than C. The stats page still works. |
-| "Can't reach" your server | Give the server a fixed IP in your router, and check the address with `--setup`. |
+| "Can't reach" your server | It shows after 45 seconds without an answer. Tap the top bar: the end of the Alerts page says how many drops there were, when, and why. Give the server a fixed IP in your router, and check the address with `--setup`. |
 | "API key refused" or "needs access" | Delete the key in Unraid, make it again with the command above, and enter it with `--setup`. |
 
 ## Board details

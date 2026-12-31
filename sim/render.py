@@ -10,7 +10,7 @@ os.makedirs(f"{here}/out", exist_ok=True)
 SHOTS = [  # file, scene, page
     ("1-stats", "healthy", "stats"), ("2-containers", "healthy", "containers"),
     ("3-stats-problem", "problem", "stats"), ("4-containers-problem", "problem", "containers"),
-    ("5-parity-check", "check", "stats"), ("6-drives", "problem", "drives"), ("7-alerts", "problem", "alerts"),
+    ("5-parity-check", "check", "stats"), ("6-drives", "problem", "drives"), ("7-alerts", "problem", "alerts"), ("x-alerts-quiet", "healthy", "alerts"),
     ("8-server-lost", "healthy", "lost"), ("9-setup", "healthy", "setup"),
     ("x-wifi-lost", "healthy", "nowifi"), ("x-starting", "healthy", "start"), ("x-rebuild", "rebuild", "stats"),
     ("x-array-stopped", "stopped", "stats"), ("x-big-stats", "big", "stats"), ("x-big-containers", "big", "containers"),

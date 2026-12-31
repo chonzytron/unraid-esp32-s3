@@ -14,7 +14,7 @@ struct unraid {
     char ignore[256], detail[80];
     unsigned opts;
     model_t m;
-    uint32_t t_docker, t_notes, t_slow, t_ups, t_icons, docker_ok;
+    uint32_t t_array, t_docker, t_notes, t_slow, t_ups, t_icons, docker_ok;
     bool started, icons_wanted, icons_due;
     uint32_t names;
     int hot, max, ups_misses;
@@ -627,13 +627,14 @@ static bool due(uint32_t *last, uint32_t now, uint32_t every)
 
 unraid_result_t unraid_poll(unraid_t *u, uint32_t now)
 {
-    unraid_result_t r = read_array(u);
+    unraid_result_t r = due(&u->t_array, now, 15000) ? read_array(u) : UNRAID_OK;
+    if (r != UNRAID_OK) u->t_array = 0;  // so the next poll asks again
     if (r == UNRAID_OK) r = read_metrics(u);
     if (r != UNRAID_OK) return r;
-    if (due(&u->t_docker, now, 15000)) read_containers(u, now);
+    if (due(&u->t_docker, now, 30000)) read_containers(u, now);
     if (u->icons_wanted && due(&u->t_icons, now, 60000)) read_icon_addresses(u);
-    if (due(&u->t_notes, now, 30000)) read_notes(u);
-    if (due(&u->t_ups, now, 30000)) read_ups(u);
+    if (due(&u->t_notes, now, 60000)) read_notes(u);
+    if (due(&u->t_ups, now, 60000)) read_ups(u);
     if (due(&u->t_slow, now, 60000)) read_slow(u);
     judge(u);
     u->m.uptime = u->m.booted_at && u->m.now > u->m.booted_at ? (uint32_t)(u->m.now - u->m.booted_at) : 0;

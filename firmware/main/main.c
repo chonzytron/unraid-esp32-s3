@@ -29,7 +29,9 @@
 
 #define POLL_MS 5000
 #define REPLY_MAX (512 * 1024)
-#define LOST_AFTER_US (18 * 1000000LL)
+#define LOST_S 45   // a shorter gap is ridden out with the last figures still showing
+#define FIRST_S 18  // the same, before the first answer
+#define DROP_S 12   // gaps this long are noted on the Alerts page
 #define WAKE_MS 30000
 #define HOLD_FOR_SETUP_S 6
 #define SETUP_IDLE_S 600
@@ -37,19 +39,32 @@
 static const char *TAG = "main";
 static settings_t s_set;
 static SemaphoreHandle_t s_ui;  // LVGL is not thread-safe: hold this around every ui_ and lv_ call
-static volatile bool s_online, s_retry;
+static volatile bool s_online, s_fresh;
+static volatile int s_wifi_why;
 static bool s_in_setup;
+
+// Wi-Fi reconnects on its own clock, so a request that is still waiting for an answer can't hold it up.
+static void reconnect(void *arg) { esp_wifi_connect(); }
 
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
-    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) esp_wifi_connect();
-    else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
-        if (s_online) ESP_LOGW(TAG, "Wi-Fi lost, reason %d", ((wifi_event_sta_disconnected_t *)data)->reason);
+    static esp_timer_handle_t again;
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        const esp_timer_create_args_t t = {.callback = reconnect, .name = "reconnect"};
+        ESP_ERROR_CHECK(esp_timer_create(&t, &again));
+        esp_wifi_connect();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        int why = ((wifi_event_sta_disconnected_t *)data)->reason;
+        if (s_online) {
+            ESP_LOGW(TAG, "Wi-Fi lost, reason %d", why);
+            s_wifi_why = why;
+        }
+        usb_state("nowifi %d", why);
+        esp_timer_start_once(again, s_online ? 100000 : 4000000);  // at once after a drop, then every 4 s
         s_online = false;
-        usb_state("nowifi %d", ((wifi_event_sta_disconnected_t *)data)->reason);
-        s_retry = true;  // fetch_task tries again at its next turn, so attempts stay 5 s apart
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ESP_LOGI(TAG, "Connected, address " IPSTR, IP2STR(&((ip_event_got_ip_t *)data)->ip_info.ip));
+        s_fresh = true;
         s_online = true;
         usb_state("wifi");
     }
@@ -66,6 +81,8 @@ static void wifi_start(void)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &c));
     ESP_ERROR_CHECK(esp_wifi_start());
+    // The board is never on a battery. Dozing between beacons is what makes many routers drop it.
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
 }
 
 // "Thu, 31 Dec 2026 02:40:00 GMT" to UTC seconds. The board has no clock of its own, so it uses the server's.
@@ -83,7 +100,7 @@ static int64_t parse_date(const char *s)
     return days * 86400 + h * 3600 + m * 60 + sec;
 }
 
-typedef struct { esp_http_client_handle_t http; char *reply; int len; bool too_big; int64_t date; } api_t;
+typedef struct { esp_http_client_handle_t http; char *reply; int len; bool too_big; int64_t date; char why[48]; } api_t;
 
 static esp_err_t on_http(esp_http_client_event_t *e)
 {
@@ -103,7 +120,7 @@ static void api_init(api_t *a)
     a->reply = heap_caps_malloc(REPLY_MAX, MALLOC_CAP_SPIRAM);
     // Redirects are off, so the key only ever goes to the address on the setup page.
     const esp_http_client_config_t c = {
-        .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 6000, .buffer_size = 4096, .disable_auto_redirect = true,
+        .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 10000, .buffer_size = 4096, .disable_auto_redirect = true,
         .max_authorization_retries = -1, .keep_alive_enable = true, .crt_bundle_attach = esp_crt_bundle_attach, .event_handler = on_http, .user_data = a,
     };
     a->http = esp_http_client_init(&c);
@@ -118,11 +135,21 @@ static int post(void *ctx, const char *body, const char **reply, int64_t *date)
     api_t *a = ctx;
     esp_err_t e = ESP_FAIL;
     esp_http_client_set_post_field(a->http, body, strlen(body));
-    for (int go = 0; go < 2 && e != ESP_OK; go++) {  // again on a new connection, in case the server had closed the old one
+    // A quick failure usually means the server had closed the old connection, so that gets one more go on a new one.
+    // After a slow one the server is busy, and asking again at once would only add to it.
+    int64_t began = esp_timer_get_time();
+    int took = 0;
+    for (int go = 0; go < 2 && e != ESP_OK && took < 1500; go++) {
         a->len = 0, a->too_big = false, a->date = 0;
         e = esp_http_client_perform(a->http);
         if (e != ESP_OK) esp_http_client_close(a->http);
+        took = (int)((esp_timer_get_time() - began) / 1000);
     }
+    int code = e == ESP_OK ? esp_http_client_get_status_code(a->http) : -1;
+    if (e != ESP_OK && took < 9000) strcpy(a->why, "Unraid refused the connection");
+    else if (e != ESP_OK) snprintf(a->why, sizeof a->why, "no answer in %d s", took / 1000);
+    else if (code != 200) snprintf(a->why, sizeof a->why, "Unraid answered %d", code);
+    else strcpy(a->why, "an answer it couldn't read");
     a->reply[a->len] = 0;
     *reply = a->reply;
     *date = a->date;
@@ -131,7 +158,7 @@ static int post(void *ctx, const char *body, const char **reply, int64_t *date)
         ESP_LOGW(TAG, "Reply too large");
         a->reply[0] = 0;
     }
-    return esp_http_client_get_status_code(a->http);
+    return code;
 }
 
 static ui_link_t link_for(unraid_result_t r)
@@ -140,33 +167,66 @@ static ui_link_t link_for(unraid_result_t r)
            : r == UNRAID_NOT_API ? LINK_NOT_API : LINK_NO_SERVER;
 }
 
+// What the Alerts page says about the connection, so a drop overnight leaves a trace.
+static void show_connection(int drops, int64_t last_at, int last_s, const char *last_why)
+{
+    char signal[60], history[120];
+    wifi_ap_record_t ap;
+    int dbm = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+    snprintf(signal, sizeof signal, "Wi-Fi signal %s (%d dBm)", !dbm ? "unknown" : dbm > -67 ? "good" : dbm > -75 ? "fair" : "weak", dbm);
+    if (!drops) strcpy(history, "No drops since the screen started");
+    else {
+        time_t t = (time_t)last_at;
+        struct tm l;
+        localtime_r(&t, &l);
+        snprintf(history, sizeof history, "%d drop%s since the screen started. Last: %d:%02d for %d s, %s", drops, drops == 1 ? "" : "s", l.tm_hour, l.tm_min, last_s, last_why);
+    }
+    ui_set_connection(signal, !dbm || dbm > -75, history);
+}
+
 static void fetch_task(void *arg)
 {
     static api_t api;
     api_init(&api);
     unraid_t *u = unraid_new(post, &api, s_set.ignore);
     assert(u);
-    int64_t last_ok = esp_timer_get_time();
+    int64_t last_ok = esp_timer_get_time(), drop_at = 0;
+    int drops = 0, drop_s = 0;
+    bool started = false;
+    char why[60] = "", drop_why[60] = "";
     const char *host = strstr(s_set.server, "://") ? strstr(s_set.server, "://") + 3 : s_set.server;
     for (;;) {
         unraid_result_t r = UNRAID_NO_REPLY;
-        if (s_retry) {
-            s_retry = false;
-            esp_wifi_connect();
-        } else if (s_online) {
+        if (s_online) {
+            if (s_fresh) esp_http_client_close(api.http);  // the old connection died with the old Wi-Fi link
+            s_fresh = false;
             r = unraid_poll(u, (uint32_t)(esp_timer_get_time() / 1000));
             if (r != UNRAID_OK) ESP_LOGW(TAG, "Unraid: result %d %s", r, unraid_detail(u));
             if (r == UNRAID_OK) usb_state("ok %s", unraid_model(u)->host);
-            else usb_state("unraid %d %s", r, unraid_detail(u));
+            else if (s_online) usb_state("unraid %d %s", r, unraid_detail(u));
         }
-        if (r == UNRAID_OK) last_ok = esp_timer_get_time();
-        bool lost = esp_timer_get_time() - last_ok > LOST_AFTER_US;
+        int64_t now = esp_timer_get_time();
+        if (r != UNRAID_OK && !*why) {
+            if (s_online && !s_wifi_why) strcpy(why, api.why);
+            else snprintf(why, sizeof why, "Wi-Fi lost (%d)", s_wifi_why);
+        }
+        int gap = (int)((now - last_ok) / 1000000);
+        if (r == UNRAID_OK) {
+            if (started && *why && gap >= DROP_S) {
+                drops++, drop_s = gap, drop_at = unraid_model(u)->now - gap;
+                strcpy(drop_why, why);
+            }
+            *why = 0, s_wifi_why = 0, started = true;
+            last_ok = now;
+        }
         xSemaphoreTake(s_ui, portMAX_DELAY);
-        if (r == UNRAID_OK) ui_set_model(unraid_model(u));
-        else if (lost) ui_set_link(s_online ? link_for(r) : LINK_NO_WIFI, host);
+        if (r == UNRAID_OK) {
+            show_connection(drops, drop_at, drop_s, drop_why);
+            ui_set_model(unraid_model(u));
+        } else if (gap >= (started ? LOST_S : FIRST_S)) ui_set_link(s_online ? link_for(r) : LINK_NO_WIFI, host);
         xSemaphoreGive(s_ui);
         if (r == UNRAID_OK && unraid_icons_due(u)) icon_store_want(unraid_model(u));
-        vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+        vTaskDelay(pdMS_TO_TICKS(r == UNRAID_OK ? POLL_MS : 2000));
     }
 }
 
