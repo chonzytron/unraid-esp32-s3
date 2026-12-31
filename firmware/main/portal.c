@@ -89,8 +89,20 @@ static esp_err_t on_page(httpd_req_t *r)
     httpd_resp_sendstr_chunk(r, "<label for=i>Never flag</label><input id=i name=ignore maxlength=159 autocapitalize=none autocorrect=off "
                                 "placeholder=\"disk3, old-container\" value=\"");
     put_escaped(r, s_cur.ignore);
+    httpd_resp_sendstr_chunk(r, "\"><small>Optional. Drives and containers to ignore, with commas between.</small>"
+                                "<label for=w>Town for the weather</label><input id=w name=town maxlength=47 autocorrect=off placeholder=Sydney value=\"");
+    put_escaped(r, s_cur.town);
+    httpd_resp_sendstr_chunk(r, "\"><small>Optional. Add the country if the wrong one shows up, such as Perth, Australia.</small>"
+                                "<label for=m>Immich address, for the picture frame</label><input id=m name=immich maxlength=111 "
+                                "autocapitalize=none autocorrect=off placeholder=192.168.1.10:2283 value=\"");
+    put_escaped(r, s_cur.immich);
+    httpd_resp_sendstr_chunk(r, "\"><small>Optional. The README says how to make its key.</small>"
+                                "<label for=j>Immich API key</label><input id=j name=ikey type=password maxlength=128 autocomplete=off>");
+    if (*s_cur.immich_key) httpd_resp_sendstr_chunk(r, "<small>Leave empty to keep the saved one.</small>");
+    httpd_resp_sendstr_chunk(r, "<label for=l>Immich album</label><input id=l name=album maxlength=63 autocorrect=off value=\"");
+    put_escaped(r, s_cur.album);
     snprintf(b, sizeof b,
-             "\"><small>Optional. Drives and containers to ignore, with commas between.</small>"
+             "\"><small>Optional. Empty shows photos from everywhere.</small>"
              "<div class=r><div><label for=d>Day brightness %%</label><input id=d name=day type=number min=5 max=100 value=%d></div>"
              "<div><label for=g>Night brightness %%</label><input id=g name=night type=number min=0 max=100 value=%d></div></div>"
              "<div class=r><div><label for=f>Night starts</label><input id=f name=from type=time value=%02d:%02d></div>"
@@ -149,6 +161,27 @@ static void restart_later(void *arg)
     esp_restart();
 }
 
+// Accepts a pasted address: keeps https://, and drops http://, spaces and anything after a slash. Empty changes nothing.
+static void address(const char *form, const char *key, char out[112])
+{
+    char v[200];
+    field(form, key, v, sizeof v);
+    char *a = v + strspn(v, " "), *p = strstr(a, "://");
+    p = p ? p + 3 : a;
+    p[strcspn(p, "/ ")] = 0;
+    if (*p) snprintf(out, 112, "%s%.103s", strncasecmp(a, "https://", 8) ? "" : "https://", p);
+}
+
+// Empty keeps the old one.
+static void secret(const char *form, const char *key, char out[129])
+{
+    char v[129];
+    field(form, key, v, sizeof v);
+    char *a = v + strspn(v, " ");
+    a[strcspn(a, " \r\n")] = 0;
+    if (*a) memmove(out, a, strlen(a) + 1);
+}
+
 const char *portal_apply(const char *form)
 {
     char v[200];
@@ -157,16 +190,13 @@ const char *portal_apply(const char *form)
     if (*v) strcpy(n.ssid, v);
     field(form, "pass", v, sizeof n.password);
     if (*v || strcmp(n.ssid, s_cur.ssid)) strcpy(n.password, v);  // empty keeps the old one, for the same network
-    field(form, "server", v, sizeof v);
-    // Accept a pasted address: keep https://, and drop http://, spaces and anything after a slash.
-    char *a = v + strspn(v, " "), *p = strstr(a, "://");
-    p = p ? p + 3 : a;
-    p[strcspn(p, "/ ")] = 0;
-    if (*p) snprintf(n.server, sizeof n.server, "%s%.103s", strncasecmp(a, "https://", 8) ? "" : "https://", p);
-    field(form, "key", v, sizeof n.key);
-    a = v + strspn(v, " ");
-    a[strcspn(a, " \r\n")] = 0;
-    if (*a) memmove(n.key, a, strlen(a) + 1);
+    address(form, "server", n.server);
+    secret(form, "key", n.key);
+    if (field(form, "town", v, sizeof n.town)) strcpy(n.town, v);
+    if (field(form, "immich", v, sizeof v) && !*v) n.immich[0] = n.immich_key[0] = 0;  // emptied, so forget its key too
+    address(form, "immich", n.immich);
+    secret(form, "ikey", n.immich_key);
+    if (field(form, "album", v, sizeof n.album)) strcpy(n.album, v);
     if (field(form, "ignore", v, sizeof n.ignore)) strcpy(n.ignore, v);
     field(form, "tz", v, sizeof n.tz);
     if (*v) strcpy(n.tz, v);

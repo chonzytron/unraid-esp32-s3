@@ -11,6 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "icons.h"
+#include "photos.h"
 #include "ui.h"
 #include "unraid.h"
 
@@ -89,6 +90,8 @@ static void fake_usage(const model_t *m)
     ui_set_usage(USAGE_OK, list, n);
 }
 
+static int from_file(void *f, uint8_t *b, int n) { return (int)fread(b, 1, n, f); }
+
 static void ignore_order(const char *id, act_t act) { (void)id; (void)act; }
 
 static void press(lv_obj_t *o, const char *label)
@@ -130,7 +133,7 @@ int main(int argc, char **argv)
         if (r == UNRAID_OK) ui_set_model(unraid_model(u));
         else ui_set_link(r == UNRAID_NO_REPLY ? LINK_NO_SERVER : r == UNRAID_KEY_REFUSED ? LINK_KEY_REFUSED : r == UNRAID_DENIED ? LINK_DENIED : r == UNRAID_HTTPS ? LINK_HTTPS : LINK_NOT_API, "192.168.1.10");
         if (unraid_icons_due(u) && argc > 5) load_icons(argv[5], unraid_model(u));
-        if (polls > 200 && i % 7 == 0) ui_show_page(i / 7 % 5), fake_usage(unraid_model(u));
+        if (polls > 200 && i % 7 == 0) ui_show_page(i / 7 % 7), fake_usage(unraid_model(u));
         lv_timer_handler();
     }
     if (!strcmp(page, "text")) return print(unraid_model(u), r, unraid_detail(u)), free(u), 0;
@@ -145,9 +148,24 @@ int main(int argc, char **argv)
         c = container(unraid_model(u), colon + 1);
         return printf("then %d %s\n", r, c ? c->state : "gone"), free(u), 0;
     }
+    if (strcmp(page, "noweather")) {
+        static char json[8192];
+        weather_t w;
+        const char *path = getenv("WEATHER");
+        FILE *f = path ? fopen(path, "r") : NULL;
+        if (f) json[fread(json, 1, sizeof json - 1, f)] = 0, fclose(f);
+        if (path) ui_set_weather("Sydney, New South Wales", weather_read(json, &w) ? &w : NULL, NULL);
+    }
+    if (getenv("PHOTO")) {
+        static uint16_t px[PHOTO_W * PHOTO_H];
+        FILE *f = fopen(getenv("PHOTO"), "rb");
+        int e = f ? photo_from_jpeg(from_file, f, px) : -1;
+        if (f) fclose(f);
+        ui_set_photo(e == PHOTO_OK ? px : NULL, e == PHOTO_OK ? NULL : "Can't show that one");
+    }
     ui_on_control(ignore_order);
     fake_usage(unraid_model(u));
-    ui_show_page(!strcmp(page, "drives") ? PAGE_DRIVES : !strcmp(page, "containers") ? PAGE_CONTAINERS : !strcmp(page, "alerts") ? PAGE_ALERTS : !strcmp(page, "usage") ? PAGE_USAGE : PAGE_STATS);
+    ui_show_page(!strcmp(page, "drives") ? PAGE_DRIVES : !strcmp(page, "containers") ? PAGE_CONTAINERS : !strcmp(page, "alerts") ? PAGE_ALERTS : !strcmp(page, "usage") ? PAGE_USAGE : !strcmp(page, "weather") ? PAGE_WEATHER : !strcmp(page, "photos") ? PAGE_PHOTOS : PAGE_STATS);
     if (c) ui_show_container(c->name);
     if (c && *page != 'b' && *page) press(lv_screen_active(), "Stop");
     if (c && *page == 'd') press(lv_screen_active(), "Stop"), ui_control_done("This key can only read. The README says how to change it.");

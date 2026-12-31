@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Renders every screen to sim/out/*.png against a pretend Unraid server.
-usage: render.py path/to/generated-schema.graphql   (needs Pillow, node with graphql, and a built preview)"""
+usage: [WEATHER=weather.json PHOTO=any.jpg] render.py path/to/generated-schema.graphql   (needs Pillow, node with graphql, and a built preview)"""
 import os, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
@@ -9,7 +9,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 os.makedirs(f"{here}/out", exist_ok=True)
 SHOTS = [  # file, scene, page
     ("1-stats", "healthy", "stats"), ("2-containers", "healthy", "containers"),
-    ("3-usage", "healthy", "usage"), ("4-one-container", "healthy", "box:photos"), ("5-are-you-sure", "healthy", "sure:photos"),
+    ("3-usage", "healthy", "usage"), ("w-weather", "healthy", "weather"), ("p-photos", "healthy", "photos"), ("x-photos-problem", "problem", "photos"), ("4-one-container", "healthy", "box:photos"), ("5-are-you-sure", "healthy", "sure:photos"),
     ("6-stats-problem", "problem", "stats"), ("7-containers-problem", "problem", "containers"), ("8-alerts", "problem", "alerts"),
     ("x-busy", "healthy", "busy:photos"), ("x-denied", "healthy", "denied:photos"), ("x-stopped", "problem", "box:downloads"), ("x-unwell", "problem", "box:cameras"),
     ("x-parity-check", "check", "stats"), ("x-drives", "problem", "drives"), ("x-alerts-quiet", "healthy", "alerts"),

@@ -3,6 +3,9 @@
 //   Stats        the drives as bays filled to how full they are, three gauges, and the network
 //   Containers   one icon each, 21 to a page
 //   Usage        the containers using the most processor and memory
+//   Weather      now, and the next days, when a town is set
+//   Photos       a picture frame, when Immich is set up. It stays up, and the other pages come back to it
+// The pages go round, so the last one is one swipe back from Stats.
 // Tapping the top bar opens Alerts, tapping the drives lists them, and tapping a container opens its buttons.
 #include "ui.h"
 #include <stdio.h>
@@ -28,6 +31,9 @@ LV_FONT_DECLARE(font_xl)  // 60 px condensed: letters, digits, % and the degree 
 #define C_BADBG lv_color_hex(0xC42B34)
 #define C_DARK  lv_color_hex(0x1C1403)
 #define C_TILE  lv_color_hex(0xE4E9EA)
+#define C_SUN   lv_color_hex(0xFFC83D)
+#define C_CLOUD lv_color_hex(0xD5DFE4)
+#define C_STORM lv_color_hex(0x8FA0AA)
 
 #define BAND_H 96
 #define MARGIN 24
@@ -67,8 +73,18 @@ static int s_n_usage;
 static usage_state_t s_usage_state;
 static volatile bool s_usage_wanted;
 
+static bool s_have_place, s_have_weather;
+static char s_place[60], s_weather_note[64];
+static weather_t s_weather;
+
+static bool s_have_photos;
+static volatile bool s_photos_wanted;
+static void (*s_next_photo)(void);
+static lv_image_dsc_t s_photo;
+static ui_page_t s_home;    // the page the others go back to: Stats, or Photos once that has been opened
+
 static lv_obj_t *s_main, *s_setup, *s_band, *s_icon, *s_title, *s_subtitle, *s_clock, *s_check;
-static lv_obj_t *s_stats, *s_grid, *s_busy, *s_boxp, *s_list, *s_bay_box, *s_dots;
+static lv_obj_t *s_stats, *s_grid, *s_busy, *s_boxp, *s_sky, *s_frame, *s_picture, *s_caption, *s_photo_clock, *s_photo_alert, *s_list, *s_bay_box, *s_dots;
 static bay_t s_bays[MAX_DRIVES];
 static int s_n_bays = -1;
 static uint32_t s_bay_shape, s_grid_shape, s_dot_shape;
@@ -291,6 +307,12 @@ static void band_usage(void)
     band_level(LVL_OK, t, "Busiest containers right now");
 }
 
+static void band_weather(void)
+{
+    // Open-Meteo asks to be named wherever its forecast is shown.
+    band(C_BG, C_TEXT, C_BAR, LV_SYMBOL_GPS, *s_place ? s_place : "Weather", "Forecast from Open-Meteo.com");
+}
+
 static void band_list(void)
 {
     char t[64], sub[80] = "", a[16], b[16];
@@ -306,14 +328,41 @@ static void band_list(void)
     band(C_WELL, C_TEXT, C_TEXT, LV_SYMBOL_LEFT, t, sub);
 }
 
+// The picture frame has no top bar: only the time, and a strip along the top when something needs a look.
+static void update_frame(void)
+{
+    char c[8];
+    if (s_have_model && s_m.now) {
+        fmt_clock(c, sizeof c, clock_now(), NULL);
+        set_text(s_photo_clock, c);
+    }
+    bool lost = s_link != LINK_OK;
+    int level = lost ? LVL_BAD : s_m.level;
+    set_hidden(s_photo_alert, level == LVL_OK);
+    if (level == LVL_OK) return;
+    char t[100];
+    if (lost) snprintf(t, sizeof t, s_link == LINK_NO_WIFI ? "Wi-Fi is down" : "Can't reach %.60s", *s_m.host ? s_m.host : s_server);
+    else snprintf(t, sizeof t, "%s", s_m.n_issues ? s_m.issues[0].text : "");
+    if (t[0] >= 'a' && t[0] <= 'z') t[0] -= 32;
+    set_text(s_photo_alert, t);
+    set_color(s_photo_alert, level == LVL_BAD ? C_TEXT : C_DARK);
+    lv_color_t bg = level == LVL_BAD ? C_BADBG : C_WARN;
+    if (!lv_color_eq(lv_obj_get_style_bg_color(s_photo_alert, 0), bg)) lv_obj_set_style_bg_color(s_photo_alert, bg, 0);
+}
+
 static void update_band(void)
 {
     char c[8];
+    if (s_page == PAGE_PHOTOS) {
+        update_frame();
+        return;
+    }
     if (s_link != LINK_OK) band_no_link();
     else if (is_list()) band_list();
     else if (s_page == PAGE_BOX) band_box();
     else if (s_page == PAGE_CONTAINERS) band_containers();
     else if (s_page == PAGE_USAGE) band_usage();
+    else if (s_page == PAGE_WEATHER) band_weather();
     else band_stats();
     if (s_have_model && s_m.now) {
         fmt_clock(c, sizeof c, clock_now(), NULL);
@@ -712,10 +761,112 @@ static void update_box(void)
     set_text(s_box_ram, v);
 }
 
+// ---------- weather ----------
+static lv_obj_t *blob(lv_obj_t *p, int x, int y, int w, int h, lv_color_t c)
+{
+    lv_obj_t *o = box(p, x, y, w, h, c);
+    lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
+    return o;
+}
+
+// Draws a WMO weather code in a square of side n.
+static void sky_icon(int x, int y, int n, int code, bool night)
+{
+    lv_obj_t *p = box(s_sky, x, y, n, n, C_BG);
+#define U(v) ((v) * n / 100)
+    bool fog = code == 45 || code == 48, snow = (code >= 71 && code <= 77) || code == 85 || code == 86, storm = code >= 95;
+    bool rain = !snow && !storm && code >= 51, cloud = code >= 2, sun = code <= 2 || (code >= 80 && code <= 82);
+    if (sun && code >= 0) {
+        int d = cloud ? U(46) : U(68), sx = cloud ? U(46) : U(16), sy = cloud ? U(4) : U(16);
+        blob(p, sx, sy, d, d, night ? C_CLOUD : C_SUN);
+        if (night) blob(p, sx + d * 35 / 100, sy - d * 12 / 100, d * 85 / 100, d * 85 / 100, C_BG);  // a bite out of it makes a moon
+    }
+    if (cloud) {
+        lv_color_t c = storm || code == 3 || rain ? C_STORM : C_CLOUD;
+        int top = rain || snow || storm || fog ? U(12) : U(26);
+        blob(p, U(6), top + U(20), U(38), U(38), c);
+        blob(p, U(26), top + U(2), U(46), U(46), c);
+        blob(p, U(56), top + U(22), U(36), U(36), c);
+        blob(p, U(6), top + U(34), U(86), U(24), c);
+    }
+    for (int i = 0; i < 3 && rain; i++) blob(p, U(24 + i * 22), U(76 + i % 2 * 4), U(8), U(18), C_BAR);
+    for (int i = 0; i < 3 && snow; i++) blob(p, U(22 + i * 22), U(78 + i % 2 * 8), U(12), U(12), C_TEXT);
+    for (int i = 0; i < 2 && fog; i++) blob(p, U(10 + i * 8), U(76 + i * 13), U(78 - i * 10), U(7), C_CLOUD);
+    if (storm) {
+        static const lv_point_precise_t big[] = {{16, 0}, {4, 20}, {18, 20}, {8, 40}}, small[] = {{10, 0}, {2, 12}, {11, 12}, {5, 24}};
+        lv_obj_t *l = lv_line_create(p);
+        lv_line_set_points(l, n > 100 ? big : small, 4);
+        lv_obj_set_style_line_width(l, n > 100 ? 8 : 5, 0);
+        lv_obj_set_style_line_color(l, C_SUN, 0);
+        lv_obj_set_pos(l, U(42), U(68));
+    }
+#undef U
+}
+
+static void fact(int x, const char *value, const char *what, lv_color_t c)
+{
+    centered(text(s_sky, &font_xl, c, x, 108, 0, value), 150);
+    centered(text(s_sky, &font_s, C_TEXT, x, 178, 0, what), 150);
+}
+
+static void build_weather(void)
+{
+    char b[40];
+    lv_obj_clean(s_sky);
+    if (!s_have_weather) {
+        lv_obj_t *l = text(s_sky, &font_m, C_TEXT, 60, 220, 0, *s_weather_note ? s_weather_note : "Getting the forecast...");
+        lv_obj_set_width(l, 680);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        return;
+    }
+    const weather_t *w = &s_weather;
+    const weather_day_t *t = &w->days[0];
+    sky_icon(MARGIN, 104, 112, w->code, !w->daylight);
+    snprintf(b, sizeof b, "%d\u00B0", w->temp);
+    text(s_sky, &font_xl, C_TEXT, 156, 108, 0, b);
+    text(s_sky, &font_s, C_TEXT, 156, 178, 160, weather_words(w->code));
+    // Australia's health advice asks for sun protection from 3, and 8 and up is "very high"
+    if (t->rain >= 0) snprintf(b, sizeof b, "%d%%", t->rain), fact(320, b, "Rain today", C_TEXT);
+    if (t->uv >= 0) snprintf(b, sizeof b, "%d", t->uv), fact(476, b, "UV today", t->uv >= 8 ? C_BAD : t->uv >= 3 ? C_WARN : C_TEXT);
+    if (w->wind >= 0) snprintf(b, sizeof b, "%d", w->wind), fact(632, b, "Wind km/h", C_TEXT);
+    box(s_sky, MARGIN, 226, 752, 2, C_WELL);
+    for (int i = 0; i < w->n_days; i++) {
+        const weather_day_t *d = &w->days[i];
+        int x = MARGIN + i * 151;
+        centered(text(s_sky, &font_s, C_TEXT, x, 236, 0, i ? d->day : "Today"), 148);
+        sky_icon(x + 40, 270, 68, d->code, false);
+        lv_obj_t *l = text(s_sky, &font_m, C_TEXT, x, 344, 0, "");
+        if (d->max != -99) snprintf(b, sizeof b, "%d\u00B0", d->max), lv_label_set_text(l, b);
+        centered(l, 148);
+        *b = 0;
+        if (d->min != -99) snprintf(b, sizeof b, "%d\u00B0", d->min);
+        centered(text(s_sky, &font_s, C_MUTED, x, 382, 0, b), 148);
+        if (i && d->rain >= 20) snprintf(b, sizeof b, "%d%%", d->rain), centered(text(s_sky, &font_s, C_BAR, x, 412, 0, b), 148);
+    }
+}
+
 // ---------- the dots ----------
 // One mark for each page, the long one being where you are, coloured when that page holds trouble.
-static int spots(void) { return 1 + sheets() + (s_m.have_containers ? 1 : 0); }
-static int spot(void) { return s_page == PAGE_CONTAINERS ? 1 + s_sheet : s_page == PAGE_USAGE ? 1 + sheets() : 0; }
+// Which page is at a spot, counting from Stats. Pages with nothing to show have no spot.
+static ui_page_t page_at(int at)
+{
+    if (at <= sheets()) return at ? PAGE_CONTAINERS : PAGE_STATS;
+    at -= 1 + sheets();
+    if (s_m.have_containers && !at--) return PAGE_USAGE;
+    if (s_have_place && !at--) return PAGE_WEATHER;
+    return PAGE_PHOTOS;
+}
+
+static int spots(void) { return 1 + sheets() + s_m.have_containers + s_have_place + s_have_photos; }
+
+static int spot(void)
+{
+    if (s_page == PAGE_CONTAINERS) return 1 + s_sheet;
+    for (int i = 0; i < spots(); i++)
+        if (page_at(i) == s_page) return i;
+    return 0;
+}
 
 static void update_dots(void)
 {
@@ -723,7 +874,7 @@ static void update_dots(void)
     int stats = LVL_OK, boxes = containers_bad() ? LVL_WARN : LVL_OK;
     for (int i = 0; i < s_m.n_issues; i++)
         if (!s_m.issues[i].container && s_m.issues[i].level > stats) stats = s_m.issues[i].level;
-    set_hidden(s_dots, is_open() || !s_have_model);
+    set_hidden(s_dots, is_open() || !s_have_model || s_page == PAGE_PHOTOS);
     uint32_t shape = 1 + n * 4096 + here * 64 + stats * 8 + boxes;
     if (shape == s_dot_shape) return;
     s_dot_shape = shape;
@@ -819,10 +970,14 @@ static void refresh(void)
     set_hidden(s_grid, s_page != PAGE_CONTAINERS);
     set_hidden(s_busy, s_page != PAGE_USAGE);
     set_hidden(s_boxp, s_page != PAGE_BOX);
+    set_hidden(s_sky, s_page != PAGE_WEATHER);
+    set_hidden(s_frame, s_page != PAGE_PHOTOS);
+    set_hidden(s_band, s_page == PAGE_PHOTOS);
     set_hidden(s_list, !is_list());
     if (s_page == PAGE_CONTAINERS) update_grid();
     if (s_page == PAGE_USAGE) update_usage();
     if (is_list()) build_list();
+    s_photos_wanted = s_page == PAGE_PHOTOS;
     s_usage_wanted = s_page == PAGE_USAGE || s_page == PAGE_BOX;
     update_dots();
     update_band();
@@ -833,6 +988,7 @@ void ui_show_page(ui_page_t page)
     if (page != PAGE_STATS && !s_have_model) return;
     if (page == PAGE_STATS || is_list()) s_sheet = 0;
     s_page = page;
+    if (page == PAGE_STATS || page == PAGE_PHOTOS) s_home = page;
     lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
     refresh();
 }
@@ -847,10 +1003,9 @@ static void step(int by)
         if (by < 0) back();
         return;
     }
-    int at = spot() + by;
-    if (at < 0 || at >= spots()) return;
+    int at = (spot() + by + spots()) % spots();  // round and round
     s_sheet = at >= 1 && at <= sheets() ? at - 1 : s_sheet;
-    ui_show_page(!at ? PAGE_STATS : at <= sheets() ? PAGE_CONTAINERS : PAGE_USAGE);
+    ui_show_page(page_at(at));
 }
 
 static void on_band(lv_event_t *e)
@@ -861,10 +1016,11 @@ static void on_band(lv_event_t *e)
 
 static void on_bays(lv_event_t *e) { ui_show_page(PAGE_DRIVES); }
 
-static void on_dots(lv_event_t *e)
+static void on_dots(lv_event_t *e) { step(1); }
+
+static void on_picture(lv_event_t *e)
 {
-    if (spot() == spots() - 1) ui_show_page(PAGE_STATS);
-    else step(1);
+    if (s_next_photo) s_next_photo();
 }
 
 static void on_swipe(lv_event_t *e)
@@ -922,6 +1078,7 @@ void ui_init(void)
     s_grid = layer();
     s_boxp = layer();
     s_busy = layer();
+    s_sky = layer();
     build_usage();
     s_list = box(s_main, MARGIN, BAND_H + 6, 760, 480 - BAND_H - 6, C_BG);
     lv_obj_add_flag(s_list, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
@@ -947,6 +1104,26 @@ void ui_init(void)
     lv_obj_set_width(s_clock, 140);
     lv_obj_set_style_text_align(s_clock, LV_TEXT_ALIGN_RIGHT, 0);
     s_check = box(s_band, 0, BAND_H - 8, 0, 8, C_BAR);
+
+    s_frame = layer();
+    s_picture = lv_image_create(s_frame);
+    tap(s_frame, on_picture);
+    s_caption = text(s_frame, &font_m, C_TEXT, 60, 220, 0, "Getting a photo...");
+    lv_obj_set_width(s_caption, 680);
+    lv_label_set_long_mode(s_caption, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_align(s_caption, LV_TEXT_ALIGN_CENTER, 0);
+    s_photo_clock = text(s_frame, &font_xl, C_TEXT, 0, 0, 0, "");
+    lv_obj_align(s_photo_clock, LV_ALIGN_BOTTOM_RIGHT, -16, -12);
+    lv_obj_set_style_bg_color(s_photo_clock, lv_color_black(), 0);  // so it can be read on a bright picture
+    lv_obj_set_style_bg_opa(s_photo_clock, LV_OPA_50, 0);
+    lv_obj_set_style_radius(s_photo_clock, 12, 0);
+    lv_obj_set_style_pad_hor(s_photo_clock, 14, 0);
+    s_photo_alert = text(s_frame, &font_m, C_TEXT, 0, 0, 800, "");
+    lv_obj_set_style_bg_opa(s_photo_alert, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_hor(s_photo_alert, MARGIN, 0);
+    lv_obj_set_style_pad_ver(s_photo_alert, 6, 0);
+    lv_obj_set_height(s_photo_alert, lv_font_get_line_height(&font_m) + 12);
+    lv_obj_add_flag(s_photo_alert, LV_OBJ_FLAG_HIDDEN);
     update_band();
 }
 
@@ -997,6 +1174,33 @@ void ui_set_usage(usage_state_t state, const usage_t *list, int n)
     else if (s_page == PAGE_BOX) refresh();
 }
 
+void ui_set_weather(const char *place, const weather_t *w, const char *problem)
+{
+    s_have_place = true;
+    snprintf(s_place, sizeof s_place, "%s", place ? place : "");
+    snprintf(s_weather_note, sizeof s_weather_note, "%s", problem ? problem : "");
+    s_have_weather = w != NULL;
+    if (w) s_weather = *w;
+    build_weather();
+    if (s_have_model) update_dots(), update_band();
+}
+
+void ui_set_photo(const uint16_t *px, const char *problem)
+{
+    s_have_photos = true;
+    if (px) {
+        s_photo = (lv_image_dsc_t){.header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565, .w = 800, .h = 480, .stride = 1600},
+                                   .data_size = 800 * 480 * 2, .data = (const uint8_t *)px};
+        lv_image_set_src(s_picture, &s_photo);
+        lv_obj_invalidate(s_picture);
+    }
+    set_text(s_caption, s_photo.data ? "" : problem ? problem : "Getting a photo...");
+    if (s_have_model) update_dots(), update_band();
+}
+
+bool ui_photos_wanted(void) { return s_photos_wanted; }
+void ui_on_next_photo(void (*cb)(void)) { s_next_photo = cb; }
+
 bool ui_usage_wanted(void) { return s_usage_wanted; }
 void ui_on_control(ui_control_t cb) { s_control = cb; }
 
@@ -1010,7 +1214,7 @@ void ui_control_done(const char *problem)
 void ui_tick(void)
 {
     if (s_setup) return;
-    if (s_page != PAGE_STATS && lv_display_get_inactive_time(NULL) > PAGE_TIMEOUT_MS) ui_show_page(PAGE_STATS);
+    if (s_page != PAGE_STATS && s_page != PAGE_PHOTOS && lv_display_get_inactive_time(NULL) > PAGE_TIMEOUT_MS) ui_show_page(s_home);
     else if (s_page == PAGE_BOX && s_box_state == BOX_SURE) refresh();
     else update_band();
 }

@@ -15,7 +15,7 @@
 #define MAX_SLOTS 128
 #define MAGIC 0x314E4349
 #define PNG_MAX (1024 * 1024)
-#define KEEP_FREE (768 * 1024)      // PSRAM left alone for everything else
+#define KEEP_FREE (512 * 1024)      // PSRAM left alone for everything else
 #define RETRY_MS (60 * 60 * 1000)   // for icons that couldn't be fetched
 
 typedef struct { uint32_t magic, dark; uint64_t url; } header_t;

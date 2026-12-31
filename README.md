@@ -1,6 +1,6 @@
 # Unraid dashboard for a 5 inch ESP32-S3 screen
 
-An always-on 800 x 480 screen that shows your Unraid server's health at a glance: drives, temperatures, parity checks, CPU, memory, network, alerts, what is using the server, and your containers with their icons. With a key that allows it, you can start, stop and restart containers too. It uses Unraid's own API, so nothing is added to the server.
+An always-on 800 x 480 screen that shows your Unraid server's health at a glance: drives, temperatures, parity checks, CPU, memory, network, alerts, what is using the server, and your containers with their icons. It can also show the weather, and photos from Immich. With a key that allows it, you can start, stop and restart containers too. It uses Unraid's own API, so nothing is added to the server.
 
 ![Screens](docs/screens.png)
 
@@ -25,7 +25,7 @@ python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s
 It finds the board, flashes it, asks for your Wi-Fi, server address and key, checks the key with Unraid, and waits until the dashboard is up. This replaces whatever was on the board.
 
 - **Updating:** run the same command. Your settings are kept.
-- **Changing only the key:** add `--key` at the end. It updates the board too, and keeps the other settings.
+- **Changing the key, the weather or the picture frame:** add `--options` at the end. It updates the board too. Press Enter to leave something as it is, or type `-` to turn a page off.
 - **Changing settings:** add `--setup` at the end, or hold a finger still on the screen for 6 seconds and use your phone.
 - **What it changes on your PC:** nothing lasting. It downloads to a temporary folder and removes it. It may ask for sudo to let your user reach the USB port until the board is unplugged. If Fedora's braille service (brltty) has taken the port, it asks before pausing it.
 
@@ -45,17 +45,25 @@ unraid-api apikey --delete --name "ESP32 Dashboard" --json >/dev/null; unraid-ap
 The old key stops working at once, so give the board the new one, on your PC:
 
 ```bash
-python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/main/flash.py) --key
+python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/main/flash.py) --options
 ```
 
 Anyone who can touch the screen can then stop a container. Unraid has no permission for only starting and stopping: `DOCKER:UPDATE_ANY` also lets the key pause and update containers, though this screen never does. It can't remove them.
 
+## Weather and picture frame
+
+Both are optional, and `--options` asks for them. They are on the setup page too.
+
+- **Weather** needs only a town. Temperature, chance of rain, UV and wind now, and the next four days, from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), which needs no account. The board sends it the town's name and position, and nothing else.
+- **Picture frame** needs your Immich address and a key. In Immich, open Account Settings > API Keys > New API Key, and tick only `asset.read`, `asset.view` and `album.read`. It shows random photos from everywhere, or from one album if you name it. It is made for Immich 3 and uses the preview images Immich already has, so nothing changes there. They have to be JPEG and not progressive, which is Immich's default.
+
 ## Using it
 
 - **Top bar:** dark is fine, amber needs a look, red is urgent. Tap it for the alerts.
-- **Pages:** swipe sideways, or tap the dots, to go between stats, containers and usage. A dot turns amber or red when its page has a problem.
+- **Pages:** swipe sideways, or tap the dots, to go between the pages. They go round, so the last page is one swipe back from the first. A dot turns amber or red when its page has a problem.
 - **Containers:** tap an icon for its state, what it is using, and its Restart, Stop or Start button. Stop and Restart ask you to confirm. Trouble gets a ring, and stopped containers fade.
 - **Usage:** the four containers using the most processor, as a share of the whole server, and the four using the most memory. Tap one to open it. Unraid only measures this while the page is open.
+- **Picture frame:** a new photo every 30 seconds, and a tap skips to the next. It stays up until you swipe away, and the other pages come back to it after a minute. If something needs a look, a strip along the top says so.
 - **Drives:** tap the drives for the full list. Drives that are asleep stay asleep.
 - **Night:** it dims from 22:00 to 06:30, and a touch wakes it for 30 seconds. Change this on the setup page.
 
@@ -69,6 +77,7 @@ What gets flagged: disabled, missing or rebuilding drives, read errors, hot driv
 
 - Unless you turn on container controls, the key can only read, and only the four things above plus its own profile. That last part is the `GUEST` role, which Unraid's command needs or it answers "Invalid data structure".
 - It is stored in the board's flash, not encrypted. Someone holding the board could copy it. If the board is lost, delete the key in Unraid under Settings > Management Access > API Keys.
+- The Immich key can see the photos of the account that made it, but can't change or delete anything. It is stored the same way.
 - The key is never shown again, logged, or sent anywhere but the address you entered. Icon downloads don't carry it.
 - With a plain address like `192.168.1.10`, the key crosses your home network unencrypted. If Unraid gives you an `https://...myunraid.net` address, enter that instead and the connection is encrypted and checked.
 - The board has no web page of its own except during setup, on its own password-protected Wi-Fi.
@@ -83,7 +92,7 @@ What gets flagged: disabled, missing or rebuilding drives, read errors, hot driv
 | Picture shifted or flickering | The same. It is on the setup page too. 16 is normal. |
 | Touch does nothing | The model on the back ends in R (resistive) or N (no touch) rather than C. The stats page still works. |
 | "Can't reach" your server | It shows after 45 seconds without an answer. Tap the top bar: the end of the Alerts page says how many drops there were, when, and why. Give the server a fixed IP in your router, and check the address with `--setup`. |
-| "API key refused" or "needs access" | Run the flash command with `--key` at the end. It gives you the command for a new key and asks for it. |
+| "API key refused" or "needs access" | Run the flash command with `--options` at the end. It gives you the command for a new key and asks for it. |
 | "This key can only read" | The key doesn't allow container controls. See [Start and stop containers](#start-and-stop-containers). |
 
 ## Board details
@@ -107,6 +116,6 @@ Porches 8, pulses 4 in both directions, pixel clock 16 MHz on the falling edge. 
 
 It needs only Docker and git. It uses ESP-IDF 5.4.2 in Espressif's own image and LVGL 9.4.0, both pinned, with one display fix from a later ESP-IDF (`firmware/rgb_panel.patch`).
 
-To see the screens without a board, build `sim/` with CMake (`-DCJSON_DIR=` cJSON, `-DMINIZ_DIR=` miniz 3.0.2), run `npm install --prefix sim graphql ws graphql-ws` and `python3 sim/make_icons.py sim/out/icons`, then `python3 sim/render.py generated-schema.graphql` with the schema file from [unraid/api](https://github.com/unraid/api).
+To see the screens without a board, build `sim/` with CMake (`-DCJSON_DIR=` cJSON, `-DMINIZ_DIR=` miniz 3.0.2), run `npm install --prefix sim graphql ws graphql-ws` and `python3 sim/make_icons.py sim/out/icons`, then `WEATHER=sim/weather.json PHOTO=any.jpg python3 sim/render.py generated-schema.graphql` with the schema file from [unraid/api](https://github.com/unraid/api).
 
 The typeface is [Barlow](https://github.com/jpt/barlow), under the SIL Open Font License.

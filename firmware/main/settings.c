@@ -20,6 +20,10 @@ void settings_load(settings_t *s)
     get_str(h, "key", s->key, sizeof s->key);
     get_str(h, "ignore", s->ignore, sizeof s->ignore);
     get_str(h, "tz", s->tz, sizeof s->tz);
+    get_str(h, "town", s->town, sizeof s->town);
+    get_str(h, "immich", s->immich, sizeof s->immich);
+    get_str(h, "ikey", s->immich_key, sizeof s->immich_key);
+    get_str(h, "album", s->album, sizeof s->album);
     nvs_get_u8(h, "day", &s->day);
     nvs_get_u8(h, "night", &s->night);
     nvs_get_u16(h, "from", &s->night_from);
@@ -39,6 +43,10 @@ void settings_save(const settings_t *s)
     ESP_ERROR_CHECK(nvs_set_str(h, "key", s->key));
     ESP_ERROR_CHECK(nvs_set_str(h, "ignore", s->ignore));
     ESP_ERROR_CHECK(nvs_set_str(h, "tz", s->tz));
+    ESP_ERROR_CHECK(nvs_set_str(h, "town", s->town));
+    ESP_ERROR_CHECK(nvs_set_str(h, "immich", s->immich));
+    ESP_ERROR_CHECK(nvs_set_str(h, "ikey", s->immich_key));
+    ESP_ERROR_CHECK(nvs_set_str(h, "album", s->album));
     ESP_ERROR_CHECK(nvs_set_u8(h, "day", s->day));
     ESP_ERROR_CHECK(nvs_set_u8(h, "night", s->night));
     ESP_ERROR_CHECK(nvs_set_u16(h, "from", s->night_from));

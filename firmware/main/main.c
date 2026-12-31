@@ -1,6 +1,7 @@
 // Unraid dashboard for the Sunton ESP32-8048S050C.
 // One task draws the screen. One task asks Unraid for its status every 5 seconds.
 // One task fetches container icons. One listens to what each container is using, while that is on show.
+// extras.c has one each for the weather and the picture frame, when they are set up.
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -20,6 +21,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "extras.h"
 #include "icon_store.h"
 #include "nvs_flash.h"
 #include "portal.h"
@@ -70,10 +72,12 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
         usb_state("nowifi %d", why);
         esp_timer_start_once(again, s_online ? 100000 : 4000000);  // at once after a drop, then every 4 s
         s_online = false;
+        extras_online(false);
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ESP_LOGI(TAG, "Connected, address " IPSTR, IP2STR(&((ip_event_got_ip_t *)data)->ip_info.ip));
         s_fresh = true;
         s_online = true;
+        extras_online(true);
         usb_state("wifi");
     }
 }
@@ -357,5 +361,6 @@ void app_main(void)
         xTaskCreatePinnedToCore(fetch_task, "fetch", 10240, NULL, 3, &s_fetch, 0);
         ui_on_control(on_control);
         usage_feed_start(s_set.server, s_set.key, s_ui);
+        extras_start(&s_set, s_ui);
     }
 }

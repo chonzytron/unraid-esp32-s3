@@ -4,7 +4,8 @@
   python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/main/flash.py)
 
 Run the same command to update. Saved settings are kept.
-  --setup      only change the settings (Wi-Fi, server, key)
+  --options    also change the API key, the weather or the picture frame, and keep the rest
+  --setup      only change the settings, all of them
   --pixel-clock N  only change the panel timing, 10 to 20 MHz, for a blank or shifted picture (16 is normal)
   --port PATH  use this serial port instead of looking for one
 Everything is downloaded to a temporary folder and removed at the end. Nothing is installed on this PC.
@@ -289,7 +290,7 @@ def check(server, key):
     return None, None, None
 
 
-def clean_server(s):
+def clean_server(s, port=None):
     """Drops http:// and any path, and turns a name into its number, since the board can't look up local names."""
     s = s.strip()
     u = urllib.parse.urlsplit(s if "://" in s else "http://" + s)
@@ -299,7 +300,8 @@ def clean_server(s):
         ip = socket.gethostbyname(u.hostname or "")
     except (OSError, UnicodeError):
         return u.netloc
-    return ip + (f":{u.port}" if u.port else "")
+    port = u.port or port
+    return ip + (f":{port}" if port else "")
 
 
 def ask_settings():
@@ -334,23 +336,86 @@ def ask_settings():
         if yes("Use these anyway?", False):
             break
         server, key = (None, key) if again == "server" else (server, None)
-    return {"ssid": ssid, "pass": password, "server": server, "key": key, "tz": time_zone()}
+    say("\nTwo optional pages. Press Enter to skip either.")
+    return {"ssid": ssid, "pass": password, "server": server, "key": key, "tz": time_zone(), **ask_extras()}
 
 
-def change_key(board):
-    """Swaps only the API key. Everything else on the board stays as it is."""
-    say(f"\nTo start and stop containers from the screen, make a key with this in Unraid's terminal:\n\n{DROP_KEY}{MAKE_CONTROL_KEY}\n")
-    say(f"For a key that can only read:\n\n{DROP_KEY}{MAKE_KEY}\n")
-    key = ""
-    while not key:
-        key = getpass.getpass("Paste the new key (hidden): ").strip()
+def immich_problem(server, key, album):
+    """Tries what the picture frame will do. Returns what is wrong, and which setting to ask for again."""
+    base = (server if server.startswith("https://") else "http://" + server) + "/api"
+
+    def ask(path, body=None):
+        r = urllib.request.Request(base + path, json.dumps(body).encode() if body else None, {"Content-Type": "application/json", "x-api-key": key})
+        with urllib.request.build_opener(NoRedirect).open(r, timeout=8) as f:
+            return json.loads(f.read())
+
+    try:
+        names = [x["albumName"] for x in ask("/albums")] if album else []
+        found = ask("/search/random", {"size": 1, "type": "IMAGE", "visibility": "timeline"})
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            return "Immich refused that key.", "key"
+        if e.code == 403:
+            return "That key needs asset.read, asset.view and album.read.", "key"
+        return f"No Immich at that address (it answered {e.code}).", "server"
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return f"Couldn't reach Immich there: {getattr(e, 'reason', e)}", "server"
+    if album and album.lower() not in [n.lower() for n in names]:
+        return "Immich has no album with that name.", "album"
+    return (None, None) if found else ("Immich found no photos to show.", "album")
+
+
+def ask_extras():
+    """The optional pages. Returns only what was answered."""
+    s = {}
+    town = input("Town for the weather page, such as Sydney: ").strip()
+    if town:
+        s["town"] = "" if town == "-" else town
+    server = input("Immich's address for the picture frame, such as 192.168.1.10:2283: ").strip()
+    if server == "-":
+        s["immich"] = ""
+    elif server:
+        server, key, album = clean_server(server, 2283), None, None
+        while True:
+            if not server:
+                server = clean_server(input("Immich's address: "), 2283)
+                continue
+            if not key:
+                say("\nIn Immich, open Account Settings > API Keys > New API Key, and tick only asset.read, asset.view and album.read.\n")
+                key = getpass.getpass("Paste that key (hidden): ").strip()
+                continue
+            if album is None:
+                album = input("Album to show, or Enter for photos from everywhere: ").strip()
+            say("Checking them with Immich...")
+            wrong, again = immich_problem(server, key, album)
+            if not wrong:
+                say("Immich accepted the key.")
+                break
+            say(wrong)
+            if yes("Use these anyway?", False):
+                break
+            server, key, album = (None if again == "server" else server), (None if again == "key" else key), (None if again == "album" else album)
+        s.update(immich=server, ikey=key, album=album)
+    return s
+
+
+def change_options(board):
+    """Changes only what is answered. Everything else on the board stays as it is."""
+    say("\nPress Enter to leave something as it is on the board, or type - to turn a page off.")
+    say(f"\nTo start and stop containers from the screen, make a new key with this in Unraid's terminal:\n\n{DROP_KEY}{MAKE_CONTROL_KEY}\n")
+    say(f"Or one that can only read:\n\n{DROP_KEY}{MAKE_KEY}\n")
+    key = getpass.getpass("Paste the new Unraid key (hidden): ").strip()
+    s = {**({"key": key} if key else {}), **ask_extras()}
+    if not s:
+        say("Nothing to change.")
+        return
     # Settings can only be changed while the board is on its setup screen, so it goes there and back.
     board.send("DASH setup")
     time.sleep(1)
     board.buf = b""
     if board.state(30, lambda x: x == "setup") != "setup":
         raise Stop("The board didn't go to its setup screen. Tap its RST button and run this again.")
-    save(board, {"key": key})
+    save(board, s)
     say("Saved. Waiting for the board to connect...")
     time.sleep(3)
     report(board, 60)
@@ -403,7 +468,7 @@ def report(board, seconds):
 def main():
     p = argparse.ArgumentParser(description="Flashes and sets up the Unraid dashboard screen.")
     p.add_argument("--setup", action="store_true", help="only change the settings")
-    p.add_argument("--key", action="store_true", help="also change the API key, and keep the other settings")
+    p.add_argument("--options", "--key", action="store_true", help="also change the API key, the weather or the picture frame, and keep the rest")
     p.add_argument("--pixel-clock", type=int, choices=range(10, 21), metavar="N", help="only change the panel timing, 10 to 20 MHz")
     p.add_argument("--port", help="serial port to use")
     a = p.parse_args()
@@ -435,9 +500,9 @@ def main():
             say("Saved. The screen is restarting." if r == "saved" else f"The board didn't take it: {r or 'no answer'}.")
         elif st == "setup":
             set_up(board)
-        elif a.key:
+        elif a.options:
             say("Your settings were kept.")
-            change_key(board)
+            change_options(board)
         elif not a.setup:
             say("Your settings were kept.")
             report(board, 45)

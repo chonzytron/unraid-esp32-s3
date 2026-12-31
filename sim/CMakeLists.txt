@@ -14,3 +14,4 @@ target_compile_options(preview PRIVATE -O1 -g -fsanitize=address,undefined)
 target_link_options(preview PRIVATE -fsanitize=address,undefined)
 # LVGL multiplies its own "no point" marker while drawing charts, which is harmless
 set_source_files_properties(${LVGL_DIR}/src/widgets/chart/lv_chart.c PROPERTIES COMPILE_OPTIONS -fno-sanitize=signed-integer-overflow)
+target_link_libraries(preview PRIVATE m)
