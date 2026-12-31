@@ -28,7 +28,7 @@
 static const char *TAG = "main";
 static settings_t s_set;
 static SemaphoreHandle_t s_ui;  // LVGL is not thread-safe: hold this around every ui_ and lv_ call
-static volatile bool s_online;
+static volatile bool s_online, s_retry;
 static bool s_in_setup;
 
 static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -36,7 +36,8 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data)
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) esp_wifi_connect();
     else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         if (s_online) ESP_LOGW(TAG, "Wi-Fi lost, reason %d", ((wifi_event_sta_disconnected_t *)data)->reason);
-        s_online = false;  // fetch_task asks again every few seconds
+        s_online = false;
+        s_retry = true;  // fetch_task tries again at its next turn, so attempts stay 5 s apart
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ESP_LOGI(TAG, "Connected, address " IPSTR, IP2STR(&((ip_event_got_ip_t *)data)->ip_info.ip));
         s_online = true;
@@ -82,8 +83,10 @@ static void fetch_task(void *arg)
     int64_t last_ok = esp_timer_get_time();
     for (;;) {
         bool ok = false;
-        if (!s_online) esp_wifi_connect();
-        else {
+        if (s_retry) {
+            s_retry = false;
+            esp_wifi_connect();
+        } else if (s_online) {
             int n = fetch(url, buf);
             ok = n > 0 && model_parse(buf, m);
             if (!ok) ESP_LOGW(TAG, "No usable reply from %s", url);

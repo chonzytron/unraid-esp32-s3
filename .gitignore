@@ -13,3 +13,4 @@ secrets*
 *.key
 nvs*.csv
 nvs*.bin
+firmware/dependencies.lock

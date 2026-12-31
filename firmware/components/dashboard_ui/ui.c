@@ -254,7 +254,10 @@ static void build_bays(void)
         b->fill = box(b->well, 0, BAY_H, w, 0, C_FILL);
         lv_obj_set_style_radius(b->fill, 5, 0);
         const lv_font_t *f = w >= 60 ? &font_m : &font_s;
-        b->label = text(b->well, f, C_TEXT, 0, 8, 0, d->label);
+        char lab[8];
+        snprintf(lab, sizeof lab, "%s", d->label);
+        if (d->kind == KIND_POOL && w < 48) lab[1] = 0;  // no room for a pool's name, so its first letter
+        b->label = text(b->well, f, C_TEXT, 0, 8, 0, lab);
         lv_obj_set_size(b->label, w, lv_font_get_line_height(f));
         lv_label_set_long_mode(b->label, LV_LABEL_LONG_MODE_CLIP);
         lv_obj_set_style_text_align(b->label, LV_TEXT_ALIGN_CENTER, 0);

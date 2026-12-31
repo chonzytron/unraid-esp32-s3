@@ -33,8 +33,9 @@ docker run -d --name unraid-dash -p "$PORT:8788" $LOCK \
 sleep 6
 if curl -fsS "http://127.0.0.1:$PORT/status" | grep -q '"v":1'; then
   ADDR="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')"
+  ADDR="${ADDR:-the IP address of this server}"
   [ "$PORT" = 8788 ] || ADDR="$ADDR:$PORT"
-  echo "Working. Type this server address on the screen's setup page: ${ADDR:-the IP address of this server}"
+  echo "Working. Type this server address on the screen's setup page: $ADDR"
 else
   echo "Not answering yet. See why with: docker logs unraid-dash"
 fi
