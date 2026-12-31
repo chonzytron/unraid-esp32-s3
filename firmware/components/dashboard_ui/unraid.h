@@ -1,4 +1,5 @@
-// Reads Unraid's own API (GraphQL at /graphql) into a model_t. Read-only: it only ever sends queries.
+// Reads Unraid's own API (GraphQL at /graphql) into a model_t. The one thing it can change is whether a
+// container runs, through unraid_control(), and only when the key allows it.
 // Plain C with no board code, so the same file is tested on a PC against Unraid's published schemas.
 #pragma once
 #include "model.h"
@@ -23,7 +24,16 @@ typedef struct unraid unraid_t;
 unraid_t *unraid_new(unraid_post_t post, void *ctx, const char *ignore);
 // Asks whatever is due and refreshes the model. Call every few seconds with a millisecond clock.
 unraid_result_t unraid_poll(unraid_t *u, uint32_t now_ms);
+// Starts, stops or restarts a container, and waits until Unraid says it is done, which can take half a minute.
+unraid_result_t unraid_control(unraid_t *u, const char *id, act_t act);
 const model_t *unraid_model(const unraid_t *u);
 const char *unraid_detail(const unraid_t *u);
 // True once after the set of containers, and so perhaps their icon addresses, has changed.
 bool unraid_icons_due(unraid_t *u);
+
+// ---------- what each container is using ----------
+// Unraid only streams this, over a WebSocket in the graphql-transport-ws form.
+#define USAGE_QUERY "subscription{dockerContainerStats{id cpuPercent memUsage}}"
+typedef enum { FEED_OTHER, FEED_READY, FEED_PING, FEED_USAGE, FEED_TOO_OLD, FEED_REFUSED } feed_t;
+// Reads one message from the stream. Fills *out for FEED_USAGE, all but .at.
+feed_t unraid_feed(const char *message, usage_t *out);

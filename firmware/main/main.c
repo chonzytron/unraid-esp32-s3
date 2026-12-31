@@ -1,6 +1,6 @@
 // Unraid dashboard for the Sunton ESP32-8048S050C.
 // One task draws the screen. One task asks Unraid for its status every 5 seconds.
-// One task fetches container icons.
+// One task fetches container icons. One listens to what each container is using, while that is on show.
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -17,6 +17,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "icon_store.h"
@@ -25,12 +26,15 @@
 #include "settings.h"
 #include "ui.h"
 #include "unraid.h"
+#include "usage_feed.h"
 #include "usb.h"
 
 #define POLL_MS 5000
+#define CONTROL_MS 45000  // Unraid gives a container 10 s to stop, then checks on it
 #define REPLY_MAX (512 * 1024)
 #define LOST_S 45   // a shorter gap is ridden out with the last figures still showing
 #define FIRST_S 18  // the same, before the first answer
+#define ANSWER_MS 10000
 #define DROP_S 12   // gaps this long are noted on the Alerts page
 #define WAKE_MS 30000
 #define HOLD_FOR_SETUP_S 6
@@ -42,6 +46,10 @@ static SemaphoreHandle_t s_ui;  // LVGL is not thread-safe: hold this around eve
 static volatile bool s_online, s_fresh;
 static volatile int s_wifi_why;
 static bool s_in_setup;
+
+typedef struct { char id[72]; act_t act; } order_t;
+static QueueHandle_t s_orders;
+static TaskHandle_t s_fetch;
 
 // Wi-Fi reconnects on its own clock, so a request that is still waiting for an answer can't hold it up.
 static void reconnect(void *arg) { esp_wifi_connect(); }
@@ -100,7 +108,7 @@ static int64_t parse_date(const char *s)
     return days * 86400 + h * 3600 + m * 60 + sec;
 }
 
-typedef struct { esp_http_client_handle_t http; char *reply; int len; bool too_big; int64_t date; char why[48]; } api_t;
+typedef struct { esp_http_client_handle_t http; char *reply; int len; bool too_big; int64_t date; char why[48]; bool once; } api_t;
 
 static esp_err_t on_http(esp_http_client_event_t *e)
 {
@@ -120,7 +128,7 @@ static void api_init(api_t *a)
     a->reply = heap_caps_malloc(REPLY_MAX, MALLOC_CAP_SPIRAM);
     // Redirects are off, so the key only ever goes to the address on the setup page.
     const esp_http_client_config_t c = {
-        .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 10000, .buffer_size = 4096, .disable_auto_redirect = true,
+        .url = url, .method = HTTP_METHOD_POST, .timeout_ms = ANSWER_MS, .buffer_size = 4096, .disable_auto_redirect = true,
         .max_authorization_retries = -1, .keep_alive_enable = true, .crt_bundle_attach = esp_crt_bundle_attach, .event_handler = on_http, .user_data = a,
     };
     a->http = esp_http_client_init(&c);
@@ -139,7 +147,7 @@ static int post(void *ctx, const char *body, const char **reply, int64_t *date)
     // After a slow one the server is busy, and asking again at once would only add to it.
     int64_t began = esp_timer_get_time();
     int took = 0;
-    for (int go = 0; go < 2 && e != ESP_OK && took < 1500; go++) {
+    for (int go = 0; go < (a->once ? 1 : 2) && e != ESP_OK && took < 1500; go++) {
         a->len = 0, a->too_big = false, a->date = 0;
         e = esp_http_client_perform(a->http);
         if (e != ESP_OK) esp_http_client_close(a->http);
@@ -184,6 +192,33 @@ static void show_connection(int drops, int64_t last_at, int last_s, const char *
     ui_set_connection(signal, !dbm || dbm > -75, history);
 }
 
+// A button was pressed. Runs in the screen's task, so it only passes the order on.
+static void on_control(const char *id, act_t act)
+{
+    order_t o = {.act = act};
+    strlcpy(o.id, id, sizeof o.id);
+    if (xQueueSend(s_orders, &o, 0) == pdTRUE) xTaskNotifyGive(s_fetch);
+}
+
+// Returns what to tell the person, or NULL when it worked.
+static const char *carry_out(unraid_t *u, api_t *a, const order_t *o)
+{
+    static char text[96];
+    if (!s_online) return "Not done: the Wi-Fi is down";
+    esp_http_client_close(a->http);  // a fresh connection, so the order is never sent twice
+    esp_http_client_set_timeout_ms(a->http, CONTROL_MS);
+    a->once = true;
+    unraid_result_t r = unraid_control(u, o->id, o->act);
+    a->once = false;
+    esp_http_client_set_timeout_ms(a->http, ANSWER_MS);
+    if (r == UNRAID_OK) return NULL;
+    ESP_LOGW(TAG, "Container order %d: result %d %s", o->act, r, unraid_detail(u));
+    if (r == UNRAID_DENIED) return "This key can only read. The README says how to change it.";
+    if (r == UNRAID_NO_REPLY) return "Unraid didn't confirm it. Check the state above.";
+    snprintf(text, sizeof text, "Unraid said: %.75s", *unraid_detail(u) ? unraid_detail(u) : "no");
+    return text;
+}
+
 static void fetch_task(void *arg)
 {
     static api_t api;
@@ -196,6 +231,14 @@ static void fetch_task(void *arg)
     char why[60] = "", drop_why[60] = "";
     const char *host = strstr(s_set.server, "://") ? strstr(s_set.server, "://") + 3 : s_set.server;
     for (;;) {
+        order_t order;
+        const char *problem = NULL;
+        bool ordered = xQueueReceive(s_orders, &order, 0) == pdTRUE;
+        if (ordered) {
+            int64_t began = esp_timer_get_time();
+            problem = carry_out(u, &api, &order);
+            last_ok += esp_timer_get_time() - began;  // waiting for a container to stop isn't Unraid being silent
+        }
         unraid_result_t r = UNRAID_NO_REPLY;
         if (s_online) {
             if (s_fresh) esp_http_client_close(api.http);  // the old connection died with the old Wi-Fi link
@@ -224,9 +267,10 @@ static void fetch_task(void *arg)
             show_connection(drops, drop_at, drop_s, drop_why);
             ui_set_model(unraid_model(u));
         } else if (gap >= (started ? LOST_S : FIRST_S)) ui_set_link(s_online ? link_for(r) : LINK_NO_WIFI, host);
+        if (ordered) ui_control_done(problem);  // together with the new state
         xSemaphoreGive(s_ui);
         if (r == UNRAID_OK && unraid_icons_due(u)) icon_store_want(unraid_model(u));
-        vTaskDelay(pdMS_TO_TICKS(r == UNRAID_OK ? POLL_MS : 2000));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(r == UNRAID_OK ? POLL_MS : 2000));
     }
 }
 
@@ -308,6 +352,10 @@ void app_main(void)
     if (!s_in_setup) {
         wifi_start();
         icon_store_start(s_ui);
-        xTaskCreatePinnedToCore(fetch_task, "fetch", 10240, NULL, 3, NULL, 0);
+        s_orders = xQueueCreate(1, sizeof(order_t));
+        assert(s_orders);
+        xTaskCreatePinnedToCore(fetch_task, "fetch", 10240, NULL, 3, &s_fetch, 0);
+        ui_on_control(on_control);
+        usage_feed_start(s_set.server, s_set.key, s_ui);
     }
 }

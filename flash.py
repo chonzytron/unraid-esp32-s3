@@ -20,6 +20,8 @@ SYS = "/sys"
 CHIPS = {"1a86": "CH340", "303a": "ESP32-S3", "10c4": "CP210x"}  # USB makers of the serial chips on these boards
 MAKE_KEY = ('unraid-api apikey --create --name "ESP32 Dashboard" --roles GUEST --permissions '
             '"ARRAY:READ_ANY,DOCKER:READ_ANY,INFO:READ_ANY,NOTIFICATIONS:READ_ANY" --json | cut -d\'"\' -f4')
+DROP_KEY = 'unraid-api apikey --delete --name "ESP32 Dashboard" --json >/dev/null; '
+MAKE_CONTROL_KEY = MAKE_KEY.replace("DOCKER:READ_ANY,", "DOCKER:READ_ANY,DOCKER:UPDATE_ANY,")
 NEEDS = {"ARRAY": "array { state }", "INFO": "info { os { hostname } }",
          "DOCKER": "docker { containers { id } }", "NOTIFICATIONS": "notifications { overview { unread { total } } }"}
 
@@ -335,15 +337,38 @@ def ask_settings():
     return {"ssid": ssid, "pass": password, "server": server, "key": key, "tz": time_zone()}
 
 
+def change_key(board):
+    """Swaps only the API key. Everything else on the board stays as it is."""
+    say(f"\nTo start and stop containers from the screen, make a key with this in Unraid's terminal:\n\n{DROP_KEY}{MAKE_CONTROL_KEY}\n")
+    say(f"For a key that can only read:\n\n{DROP_KEY}{MAKE_KEY}\n")
+    key = ""
+    while not key:
+        key = getpass.getpass("Paste the new key (hidden): ").strip()
+    # Settings can only be changed while the board is on its setup screen, so it goes there and back.
+    board.send("DASH setup")
+    time.sleep(1)
+    board.buf = b""
+    if board.state(30, lambda x: x == "setup") != "setup":
+        raise Stop("The board didn't go to its setup screen. Tap its RST button and run this again.")
+    save(board, {"key": key})
+    say("Saved. Waiting for the board to connect...")
+    time.sleep(3)
+    report(board, 60)
+
+
+def save(board, settings):
+    board.send("DASH set " + urllib.parse.urlencode(settings))
+    a = board.answer(8)
+    while a and a.startswith("state "):
+        a = board.answer(8)
+    if a != "saved":
+        raise Stop(f"The board didn't take the settings: {a or 'no answer'}. You can use the steps on its screen instead.")
+
+
 def set_up(board):
     while True:
         s = ask_settings()
-        board.send("DASH set " + urllib.parse.urlencode(s))
-        a = board.answer(8)
-        while a and a.startswith("state "):
-            a = board.answer(8)
-        if a != "saved":
-            raise Stop(f"The board didn't take the settings: {a or 'no answer'}. You can use the steps on its screen instead.")
+        save(board, s)
         say("Saved. Waiting for the board to connect...")
         time.sleep(3)
         if report(board, 60) or not yes("\nEnter the settings again?"):
@@ -378,6 +403,7 @@ def report(board, seconds):
 def main():
     p = argparse.ArgumentParser(description="Flashes and sets up the Unraid dashboard screen.")
     p.add_argument("--setup", action="store_true", help="only change the settings")
+    p.add_argument("--key", action="store_true", help="also change the API key, and keep the other settings")
     p.add_argument("--pixel-clock", type=int, choices=range(10, 21), metavar="N", help="only change the panel timing, 10 to 20 MHz")
     p.add_argument("--port", help="serial port to use")
     a = p.parse_args()
@@ -409,6 +435,9 @@ def main():
             say("Saved. The screen is restarting." if r == "saved" else f"The board didn't take it: {r or 'no answer'}.")
         elif st == "setup":
             set_up(board)
+        elif a.key:
+            say("Your settings were kept.")
+            change_key(board)
         elif not a.setup:
             say("Your settings were kept.")
             report(board, 45)

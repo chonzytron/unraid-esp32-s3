@@ -26,7 +26,7 @@ typedef struct {
     float size_tb, free_tb;  // free_tb is -1 for parity
 } drive_t;
 
-typedef struct { char name[40], state[20], icon[200]; uint8_t level; bool running; } container_t;
+typedef struct { char name[40], id[72], state[20], icon[200]; uint8_t level; bool running; } container_t;
 typedef struct { char text[74]; uint8_t level; bool container; } issue_t;
 typedef struct { char text[94], detail[104]; uint8_t level; int64_t at; } note_t;
 
@@ -48,7 +48,7 @@ typedef struct {
     int last_check_errors;
     int n_drives;
     drive_t drives[MAX_DRIVES];
-    int cpu_pct, cpu_temp, ram_pct;
+    int cpu_pct, cpu_temp, cpu_threads, ram_pct;
     float ram_used, ram_total;
     bool have_net;
     float net_rx, net_tx;  // Mb/s
@@ -60,3 +60,9 @@ typedef struct {
     int notes_alert, notes_warn, notes_info, n_notes;
     note_t notes[MAX_NOTES];
 } model_t;
+
+typedef enum { ACT_START, ACT_STOP, ACT_RESTART } act_t;
+
+// What one container is using right now
+typedef struct { char id[72]; float cpu, gb; uint32_t at; } usage_t;  // cpu: percent of one thread
+typedef enum { USAGE_WAITING, USAGE_OK, USAGE_TOO_OLD, USAGE_FAILED } usage_state_t;

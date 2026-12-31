@@ -85,7 +85,7 @@ static esp_err_t on_page(httpd_req_t *r)
     httpd_resp_sendstr_chunk(r, "\"><small>The address you open Unraid at. Start it with https:// if yours needs that.</small>"
                                 "<label for=a>Unraid API key</label><input id=a name=key type=password maxlength=128 autocomplete=off>");
     httpd_resp_sendstr_chunk(r, *s_cur.key ? "<small>Leave empty to keep the saved one.</small>"
-                                           : "<small>Use a read-only key. The README has the one command that makes it.</small>");
+                                           : "<small>The README has the one command that makes it.</small>");
     httpd_resp_sendstr_chunk(r, "<label for=i>Never flag</label><input id=i name=ignore maxlength=159 autocapitalize=none autocorrect=off "
                                 "placeholder=\"disk3, old-container\" value=\"");
     put_escaped(r, s_cur.ignore);

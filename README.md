@@ -1,6 +1,6 @@
 # Unraid dashboard for a 5 inch ESP32-S3 screen
 
-An always-on 800 x 480 screen that shows your Unraid server's health at a glance: drives, temperatures, parity checks, CPU, memory, network, alerts, and your containers with their icons. It reads Unraid's own API, so nothing is added to the server.
+An always-on 800 x 480 screen that shows your Unraid server's health at a glance: drives, temperatures, parity checks, CPU, memory, network, alerts, what is using the server, and your containers with their icons. With a key that allows it, you can start, stop and restart containers too. It uses Unraid's own API, so nothing is added to the server.
 
 ![Screens](docs/screens.png)
 
@@ -25,6 +25,7 @@ python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s
 It finds the board, flashes it, asks for your Wi-Fi, server address and key, checks the key with Unraid, and waits until the dashboard is up. This replaces whatever was on the board.
 
 - **Updating:** run the same command. Your settings are kept.
+- **Changing only the key:** add `--key` at the end. It updates the board too, and keeps the other settings.
 - **Changing settings:** add `--setup` at the end, or hold a finger still on the screen for 6 seconds and use your phone.
 - **What it changes on your PC:** nothing lasting. It downloads to a temporary folder and removes it. It may ask for sudo to let your user reach the USB port until the board is unplugged. If Fedora's braille service (brltty) has taken the port, it asks before pausing it.
 
@@ -33,23 +34,40 @@ It finds the board, flashes it, asks for your Wi-Fi, server address and key, che
 Flash [`prebuilt/unraid-dashboard-full.bin`](prebuilt/unraid-dashboard-full.bin) at address `0x0` with [Espressif's web flasher](https://espressif.github.io/esptool-js/) in Chrome, Chromium or Edge. The screen then shows a QR code that opens the setup page on your phone. Flashing this way clears the board's settings.
 </details>
 
+## Start and stop containers
+
+This is off until the key allows it. Paste this in Unraid's terminal. It replaces the board's key with one that can also start and stop containers, and prints it:
+
+```bash
+unraid-api apikey --delete --name "ESP32 Dashboard" --json >/dev/null; unraid-api apikey --create --name "ESP32 Dashboard" --roles GUEST --permissions "ARRAY:READ_ANY,DOCKER:READ_ANY,DOCKER:UPDATE_ANY,INFO:READ_ANY,NOTIFICATIONS:READ_ANY" --json | cut -d'"' -f4
+```
+
+The old key stops working at once, so give the board the new one, on your PC:
+
+```bash
+python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/main/flash.py) --key
+```
+
+Anyone who can touch the screen can then stop a container. Unraid has no permission for only starting and stopping: `DOCKER:UPDATE_ANY` also lets the key pause and update containers, though this screen never does. It can't remove them.
+
 ## Using it
 
 - **Top bar:** dark is fine, amber needs a look, red is urgent. Tap it for the alerts.
-- **Pages:** swipe sideways, or tap the dots, to go between stats and containers. A dot turns amber or red when its page has a problem.
-- **Containers:** tap an icon to see its name and state. Trouble gets a ring, and stopped containers fade.
+- **Pages:** swipe sideways, or tap the dots, to go between stats, containers and usage. A dot turns amber or red when its page has a problem.
+- **Containers:** tap an icon for its state, what it is using, and its Restart, Stop or Start button. Stop and Restart ask you to confirm. Trouble gets a ring, and stopped containers fade.
+- **Usage:** the four containers using the most processor, as a share of the whole server, and the four using the most memory. Tap one to open it. Unraid only measures this while the page is open.
 - **Drives:** tap the drives for the full list. Drives that are asleep stay asleep.
 - **Night:** it dims from 22:00 to 06:30, and a touch wakes it for 30 seconds. Change this on the setup page.
 
 What gets flagged: disabled, missing or rebuilding drives, read errors, hot drives (45/55 °C, SSDs 60/70 °C), a pool over 90% or an array over 95% full, parity errors, unhealthy containers or ones that crashed, and unread Unraid alerts, which include SMART warnings. To stop it flagging something, name it under "Never flag" on the setup page.
 
-**Depends on your Unraid API version:** the network graph needs 4.35 or later (before that you get a CPU graph), and the CPU temperature needs one newer than 4.25. The screen copes without either. For UPS alerts, add `CONFIG:READ_ANY` to the key's permissions. That also lets the key read Unraid's settings, so leave it out if you have no UPS.
+**Depends on your Unraid API version:** the network graph needs 4.35 or later (before that you get a CPU graph), and the CPU temperature needs one newer than 4.25. The usage page needs 4.30 or later, and older versions restart a container by stopping and then starting it. The screen copes without all of these. For UPS alerts, add `CONFIG:READ_ANY` to the key's permissions. That also lets the key read Unraid's settings, so leave it out if you have no UPS.
 
 **Icons** come from the addresses in your container templates. The board downloads each one once and keeps it. It reads PNG only, which nearly all are. Anything else gets a coloured letter.
 
 ## Security
 
-- The key can only read, and only the four things above plus its own profile. That last part is the `GUEST` role, which Unraid's command needs or it answers "Invalid data structure".
+- Unless you turn on container controls, the key can only read, and only the four things above plus its own profile. That last part is the `GUEST` role, which Unraid's command needs or it answers "Invalid data structure".
 - It is stored in the board's flash, not encrypted. Someone holding the board could copy it. If the board is lost, delete the key in Unraid under Settings > Management Access > API Keys.
 - The key is never shown again, logged, or sent anywhere but the address you entered. Icon downloads don't carry it.
 - With a plain address like `192.168.1.10`, the key crosses your home network unencrypted. If Unraid gives you an `https://...myunraid.net` address, enter that instead and the connection is encrypted and checked.
@@ -65,7 +83,8 @@ What gets flagged: disabled, missing or rebuilding drives, read errors, hot driv
 | Picture shifted or flickering | The same. It is on the setup page too. 16 is normal. |
 | Touch does nothing | The model on the back ends in R (resistive) or N (no touch) rather than C. The stats page still works. |
 | "Can't reach" your server | It shows after 45 seconds without an answer. Tap the top bar: the end of the Alerts page says how many drops there were, when, and why. Give the server a fixed IP in your router, and check the address with `--setup`. |
-| "API key refused" or "needs access" | Delete the key in Unraid, make it again with the command above, and enter it with `--setup`. |
+| "API key refused" or "needs access" | Run the flash command with `--key` at the end. It gives you the command for a new key and asks for it. |
+| "This key can only read" | The key doesn't allow container controls. See [Start and stop containers](#start-and-stop-containers). |
 
 ## Board details
 
@@ -88,6 +107,6 @@ Porches 8, pulses 4 in both directions, pixel clock 16 MHz on the falling edge. 
 
 It needs only Docker and git. It uses ESP-IDF 5.4.2 in Espressif's own image and LVGL 9.4.0, both pinned, with one display fix from a later ESP-IDF (`firmware/rgb_panel.patch`).
 
-To see the screens without a board, build `sim/` with CMake (`-DCJSON_DIR=` cJSON, `-DMINIZ_DIR=` miniz 3.0.2), run `npm install --prefix sim graphql` and `python3 sim/make_icons.py sim/out/icons`, then `python3 sim/render.py generated-schema.graphql` with the schema file from [unraid/api](https://github.com/unraid/api).
+To see the screens without a board, build `sim/` with CMake (`-DCJSON_DIR=` cJSON, `-DMINIZ_DIR=` miniz 3.0.2), run `npm install --prefix sim graphql ws graphql-ws` and `python3 sim/make_icons.py sim/out/icons`, then `python3 sim/render.py generated-schema.graphql` with the schema file from [unraid/api](https://github.com/unraid/api).
 
 The typeface is [Barlow](https://github.com/jpt/barlow), under the SIL Open Font License.

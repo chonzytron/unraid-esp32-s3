@@ -1,12 +1,16 @@
 // Stands in for an Unraid server: answers GraphQL queries from made-up data, checked against
 // Unraid's own published schema, so a query that a real server would refuse is refused here too.
 // usage: node mock_unraid.mjs SCHEMA.graphql SCENE PORT [PERMISSIONS]
-//   SCENE: healthy problem check rebuild stopped big      PERMISSIONS: ARRAY,INFO,DOCKER,...
+//   SCENE: healthy problem check rebuild stopped big      PERMISSIONS: ARRAY,INFO,DOCKER,CONTROL,...
+//   CONTROL is DOCKER:UPDATE_ANY. STOP_S sets how many seconds a container takes to stop.
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { buildSchema, graphql, GraphQLError, GraphQLScalarType } from "graphql";
+import { buildSchema, graphql, GraphQLError } from "graphql";
+import { useServer } from "graphql-ws/use/ws";
+import { WebSocketServer } from "ws";
 
-const [, , schemaPath, scene, port, permArg = "ARRAY,INFO,DOCKER,NOTIFICATIONS"] = process.argv;
+const [, , schemaPath, scene, port, permArg = "ARRAY,INFO,DOCKER,CONTROL,NOTIFICATIONS"] = process.argv;
 const perms = new Set(permArg.split(","));
 const schema = buildSchema(readFileSync(schemaPath, "utf8"), { assumeValid: true });
 const DENIED = { upsDevices: "CONFIG", array: "ARRAY", parityHistory: "ARRAY", metrics: "INFO", info: "INFO", docker: "DOCKER", notifications: "NOTIFICATIONS" };
@@ -48,8 +52,40 @@ if (bad) {
   containers[3].status = "Up 6 days (unhealthy)";
 }
 for (const c of containers) {
+  c.id = "4f2a9c:" + createHash("sha256").update(c.names[0]).digest("hex");
   const url = /-db$|-2$|^old/.test(c.names[0]) ? null : `${process.env.ICONS || "https://icons.invalid"}${c.names[0]}.png`;
   Object.assign(c, { iconUrl: url, labels: { "org.opencontainers.image.title": c.names[0], ...(url ? { "net.unraid.docker.icon": url } : {}) } });
+}
+
+// Starting and stopping, with the answers Docker and Unraid give
+const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
+const change = (after, seconds) => async ({ id }) => {
+  if (!perms.has("CONTROL")) throw new GraphQLError("Forbidden resource", { extensions: { code: "FORBIDDEN" } });
+  const c = containers.find((x) => x.id.endsWith(id.split(":").pop()));
+  if (!c) throw new Error("(HTTP code 404) no such container - No such container: " + id);
+  if (after !== "RESTART" && c.state === after) throw new Error(`(HTTP code 304) container already ${after === "EXITED" ? "stopped" : "started"} - `);
+  await sleep(seconds);
+  const off = after === "EXITED";
+  Object.assign(c, off ? { state: "EXITED", status: "Exited (137) Less than a second ago" } : { state: "RUNNING", status: "Up Less than a second" });
+  console.log("CONTAINER", c.names[0], after);
+  return c;
+};
+const stopS = Number(process.env.STOP_S ?? 1);
+const control = { start: change("RUNNING", 0.3), stop: change("EXITED", stopS), restart: change("RESTART", stopS + 0.5) };
+
+let watching = 0;
+async function* stats() {
+  console.log("STATS on", ++watching);
+  try {
+    for (;;) {
+      for (const [i, c] of containers.entries()) {
+        if (c.state !== "RUNNING") continue;
+        const cpu = 90 * Math.pow(0.6, i % 9) * (0.8 + 0.4 * Math.random()), mb = 3400 * Math.pow(0.72, (i * 5) % 17);
+        yield { dockerContainerStats: { id: c.id, cpuPercent: cpu, memUsage: `${mb > 1024 ? (mb / 1024).toFixed(3) + "GiB" : mb.toFixed(1) + "MiB"} / 31.2GiB`, memPercent: 1, netIO: "1kB / 2kB", blockIO: "0B / 0B" } };
+      }
+      await sleep(1);
+    }
+  } finally { console.log("STATS off", --watching); }
 }
 
 const note = (importance, hours, title, subject, description) => ({ importance, title, subject, description, timestamp: new Date(Date.now() - hours * HOUR).toISOString() });
@@ -66,8 +102,9 @@ const root = {
   metrics: () => (calls++, { cpu: { percentTotal: 20 + 60 * wave(0.7, 0.1, 0.5) }, memory: { total: 33500000000, available: 13000000000 },
     network: [nic("lo", 9), nic("eth0"), nic("br0"), nic("docker0", 0.3), nic("veth12ab", 0.3)] }),
   info: { time: new Date(), os: { hostname: "Tower", uptime: new Date(Date.now() - 18.2 * 24 * HOUR).toISOString() },
-    versions: { core: { unraid: "7.2.3", api: "4.x" } }, display: { hot: 45, max: 55 }, cpu: { packages: { temp: [51.6] } } },
-  docker: () => { if (scene === "stopped") throw new Error("connect ENOENT /var/run/docker.sock"); return { containers: () => containers }; },
+    versions: { core: { unraid: "7.2.3", api: "4.x" } }, display: { hot: 45, max: 55 }, cpu: { threads: 4, packages: { temp: [51.6] } } },
+  docker: () => { if (scene === "stopped") throw new Error("connect ENOENT /var/run/docker.sock"); return { containers: () => containers, ...control }; },
+  dockerContainerStats: stats,
   notifications: { overview: { unread: { info: 1, warning: bad ? 2 : 0, alert: bad ? 1 : 0, total: notes.length } }, list: () => notes },
   upsDevices: () => { if (scene !== "big") { if (oldUps) throw new Error("Failed to get UPS data"); return []; } return [{ status: "ONLINE", battery: { chargeLevel: 100 } }]; } };
 
@@ -76,7 +113,7 @@ for (const [f, need] of Object.entries(DENIED)) {
   root[f] = () => { throw new GraphQLError("Forbidden resource", { extensions: { code: "FORBIDDEN" } }); };
 }
 
-createServer((req, res) => {
+const http = createServer((req, res) => {
   let body = "";
   req.on("data", (d) => (body += d)).on("end", async () => {
     const send = (code, o) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
@@ -88,4 +125,8 @@ createServer((req, res) => {
     if (out.errors && process.env.SHOW) console.log("  ->", out.errors[0].message);
     send(out.data === undefined ? 400 : 200, out);
   });
-}).listen(Number(port), "127.0.0.1", () => console.log("ready"));
+});
+useServer({ schema, roots: { subscription: root }, onSubscribe: (ctx) => {
+  if (ctx.connectionParams?.["x-api-key"] !== "test-key") return [new GraphQLError("API key validation failed")];
+} }, new WebSocketServer({ server: http, path: "/graphql" }));
+http.listen(Number(port), "127.0.0.1", () => console.log("ready"));

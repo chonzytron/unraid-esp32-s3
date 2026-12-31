@@ -2,7 +2,8 @@
 // text is 26 px and each page says few things. Pages sit side by side and a sideways swipe moves between them:
 //   Stats        the drives as bays filled to how full they are, three gauges, and the network
 //   Containers   one icon each, 21 to a page
-// Tapping the top bar opens Alerts, and tapping the drives lists them.
+//   Usage        the containers using the most processor and memory
+// Tapping the top bar opens Alerts, tapping the drives lists them, and tapping a container opens its buttons.
 #include "ui.h"
 #include <stdio.h>
 #include <string.h>
@@ -37,6 +38,8 @@ LV_FONT_DECLARE(font_xl)  // 60 px condensed: letters, digits, % and the degree 
 #define CHART_POINTS 60
 #define PER_PAGE 21
 #define PAGE_TIMEOUT_MS 60000
+#define SURE_MS 10000      // how long "Stop it?" waits for an answer
+#define TOP 4              // rows in each column of the usage page
 
 typedef struct { lv_obj_t *well, *fill, *label, *foot; } bay_t;
 typedef struct { lv_obj_t *arc, *val, *cap; } gauge_t;
@@ -49,16 +52,32 @@ static char s_server[72], s_signal[60], s_history[120];
 static bool s_signal_good;
 static ui_page_t s_page;
 static int s_sheet;         // which page of container icons
-static int s_picked = -1;   // the container whose name is showing
+
+// The container whose buttons are showing
+typedef enum { BOX_READY, BOX_SURE, BOX_BUSY } box_state_t;
+static char s_box[40], s_box_note[96], s_box_busy[40];  // s_box_busy: the one a button was pressed for
+static box_state_t s_box_state;
+static act_t s_box_act;
+static uint32_t s_box_tick, s_box_shape;
+static ui_page_t s_box_from;
+static ui_control_t s_control;
+
+static BIG usage_t s_usage[MAX_CONTAINERS];
+static int s_n_usage;
+static usage_state_t s_usage_state;
+static volatile bool s_usage_wanted;
 
 static lv_obj_t *s_main, *s_setup, *s_band, *s_icon, *s_title, *s_subtitle, *s_clock, *s_check;
-static lv_obj_t *s_stats, *s_grid, *s_list, *s_bay_box, *s_dots;
+static lv_obj_t *s_stats, *s_grid, *s_busy, *s_boxp, *s_list, *s_bay_box, *s_dots;
 static bay_t s_bays[MAX_DRIVES];
 static int s_n_bays = -1;
 static uint32_t s_bay_shape, s_grid_shape, s_dot_shape;
 static gauge_t s_g_cpu, s_g_ram, s_g_disk;
 static lv_obj_t *s_chart, *s_net_val, *s_net_cap;
 static lv_chart_series_t *s_line;
+typedef struct { lv_obj_t *row, *tile, *name, *val, *bar; char shown[40]; bool icon; } top_t;
+static top_t s_top[2][TOP];
+static lv_obj_t *s_busy_note, *s_box_cpu, *s_box_ram;
 
 // ---------- helpers ----------
 static lv_color_t level_color(int l) { return l == LVL_BAD ? C_BAD : l == LVL_WARN ? C_WARN : C_OK; }
@@ -147,6 +166,7 @@ bool ui_local_minutes(int *minutes)
 }
 
 static bool is_list(void) { return s_page == PAGE_DRIVES || s_page == PAGE_ALERTS; }
+static bool is_open(void) { return is_list() || s_page == PAGE_BOX; }  // opened from a page, with a way back
 static int sheets(void) { return s_m.n_containers > PER_PAGE ? (s_m.n_containers + PER_PAGE - 1) / PER_PAGE : 1; }
 
 static int containers_bad(void)
@@ -238,11 +258,6 @@ static void band_containers(void)
 {
     char t[64], sub[120] = "";
     int bad = containers_bad();
-    if (s_picked >= 0 && s_picked < s_m.n_containers) {
-        const container_t *c = &s_m.containers[s_picked];
-        band_level(c->level, c->name, c->state);
-        return;
-    }
     if (!s_m.have_containers) {
         band(C_BG, C_TEXT, C_MUTED, LV_SYMBOL_WARNING, "No container data", strcmp(s_m.array_state, "Started") ? "The array is stopped" : "Does the key allow DOCKER?");
         return;
@@ -252,6 +267,28 @@ static void band_containers(void)
     else if (bad == 2) snprintf(sub, sizeof sub, "%s and %s need a look", s_m.containers[0].name, s_m.containers[1].name);
     else if (bad) snprintf(sub, sizeof sub, "%d need a look", bad);
     band_level(bad ? LVL_WARN : LVL_OK, t, sub);
+}
+
+static int box_index(void)
+{
+    for (int i = 0; i < s_m.n_containers; i++)
+        if (!strcmp(s_m.containers[i].name, s_box)) return i;
+    return -1;
+}
+
+static void band_box(void)
+{
+    int i = box_index();
+    const container_t *c = i < 0 ? NULL : &s_m.containers[i];
+    bool warn = c && c->level;
+    band(warn ? C_WARN : C_WELL, warn ? C_DARK : C_TEXT, warn ? C_DARK : C_TEXT, LV_SYMBOL_LEFT, s_box, c ? c->state : "");
+}
+
+static void band_usage(void)
+{
+    char t[48];
+    snprintf(t, sizeof t, "CPU %d%%, RAM %d%%", s_m.cpu_pct, s_m.ram_pct);
+    band_level(LVL_OK, t, "Busiest containers right now");
 }
 
 static void band_list(void)
@@ -274,7 +311,9 @@ static void update_band(void)
     char c[8];
     if (s_link != LINK_OK) band_no_link();
     else if (is_list()) band_list();
+    else if (s_page == PAGE_BOX) band_box();
     else if (s_page == PAGE_CONTAINERS) band_containers();
+    else if (s_page == PAGE_USAGE) band_usage();
     else band_stats();
     if (s_have_model && s_m.now) {
         fmt_clock(c, sizeof c, clock_now(), NULL);
@@ -420,6 +459,8 @@ static void push_history(void)
     lv_chart_set_axis_range(s_chart, LV_CHART_AXIS_PRIMARY_Y, 0, top);
 }
 
+static void refresh(void);
+
 // ---------- containers ----------
 static lv_color_t letter_color(const char *name)
 {
@@ -429,31 +470,50 @@ static lv_color_t letter_color(const char *name)
     return lv_color_hex(hue[h % 6]);
 }
 
+static void open_box(const char *name)
+{
+    snprintf(s_box, sizeof s_box, "%s", name);
+    s_box_from = s_page == PAGE_USAGE ? PAGE_USAGE : PAGE_CONTAINERS;
+    s_box_shape = 0;
+    if (s_box_state != BOX_BUSY) s_box_state = BOX_READY, s_box_note[0] = 0;
+    ui_show_page(PAGE_BOX);
+}
+
 static void on_icon(lv_event_t *e)
 {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
-    s_picked = s_picked == i ? -1 : i;
-    update_band();
+    if (i < s_m.n_containers) open_box(s_m.containers[i].name);
 }
 
-// One icon, or a letter when there is none. Trouble gets a ring, and a stopped container fades.
-static void icon_tile(int x, int y, int index)
+// One icon, or a letter when there is none.
+static lv_obj_t *icon_tile(lv_obj_t *parent, int x, int y, int px, const char *name, bool faded)
 {
-    const container_t *c = &s_m.containers[index];
-    const ui_icon_t *ic = icons_find(c->name);
-    bool plate = !ic || ic->dark, off = !c->running && !c->level;
-    lv_obj_t *t = box(s_grid, x, y, ICON_PX, ICON_PX, ic ? C_TILE : letter_color(c->name));
-    lv_obj_set_style_radius(t, 14, 0);
+    const ui_icon_t *ic = icons_find(name);
+    bool plate = !ic || ic->dark;
+    lv_obj_t *t = box(parent, x, y, px, px, ic ? C_TILE : letter_color(name));
+    lv_obj_set_style_radius(t, px / 7, 0);
     if (!plate) lv_obj_set_style_bg_opa(t, LV_OPA_TRANSP, 0);
     if (ic) {
         lv_obj_t *im = lv_image_create(t);
         lv_image_set_src(im, &ic->image);
-        if (off) lv_obj_set_style_image_opa(im, LV_OPA_30, 0);
+        if (px != ICON_PX) {
+            lv_obj_set_size(im, px, px);
+            lv_image_set_inner_align(im, LV_IMAGE_ALIGN_STRETCH);
+        }
+        if (faded) lv_obj_set_style_image_opa(im, LV_OPA_30, 0);
     } else {
-        char b[2] = {c->name[0] >= 'a' && c->name[0] <= 'z' ? c->name[0] - 32 : c->name[0], 0};
-        lv_obj_center(text(t, &font_xl, C_TEXT, 0, 0, 0, b));
+        char b[2] = {name[0] >= 'a' && name[0] <= 'z' ? name[0] - 32 : name[0], 0};
+        lv_obj_center(text(t, px < ICON_PX ? &font_l : &font_xl, C_TEXT, 0, 0, 0, b));
     }
-    if (off && plate) lv_obj_set_style_opa(t, LV_OPA_30, 0);
+    if (faded && plate) lv_obj_set_style_opa(t, LV_OPA_30, 0);
+    return t;
+}
+
+// Trouble gets a ring, and a stopped container fades.
+static void grid_tile(int x, int y, int index)
+{
+    const container_t *c = &s_m.containers[index];
+    lv_obj_t *t = icon_tile(s_grid, x, y, ICON_PX, c->name, !c->running && !c->level);
     if (c->level) {
         lv_obj_set_style_outline_width(t, 5, 0);
         lv_obj_set_style_outline_color(t, level_color(c->level), 0);
@@ -474,20 +534,197 @@ static void update_grid(void)
     }
     if (h == s_grid_shape) return;
     s_grid_shape = h;
-    s_picked = -1;
     lv_obj_clean(s_grid);
-    for (int i = s_sheet * PER_PAGE, n = 0; i < s_m.n_containers && n < PER_PAGE; i++, n++) icon_tile(28 + n % 7 * 108, 116 + n / 7 * 112, i);
+    for (int i = s_sheet * PER_PAGE, n = 0; i < s_m.n_containers && n < PER_PAGE; i++, n++) grid_tile(28 + n % 7 * 108, 116 + n / 7 * 112, i);
 }
 
+// ---------- usage ----------
+static const usage_t *usage_of(const char *id)
+{
+    for (int i = 0; i < s_n_usage; i++)
+        if (!strcmp(s_usage[i].id, id)) return &s_usage[i];
+    return NULL;
+}
+
+// Docker counts a busy thread as 100%, so a container can pass that. Here it is a share of the whole processor.
+static float cpu_share(const usage_t *u) { return u->cpu / (s_m.cpu_threads > 0 ? s_m.cpu_threads : 1); }
+
+static void fmt_cpu(char *b, size_t n, float pct) { snprintf(b, n, pct < 9.95f ? "%.1f%%" : "%.0f%%", pct); }
+
+static void fmt_gb(char *b, size_t n, float gb)
+{
+    if (gb < 0.9995f) snprintf(b, n, "%.0f MB", gb * 1024);
+    else snprintf(b, n, "%.1f GB", gb);
+}
+
+static void on_top(lv_event_t *e)
+{
+    const top_t *t = lv_event_get_user_data(e);
+    if (*t->shown) open_box(t->shown);
+}
+
+static void build_usage(void)
+{
+    for (int col = 0; col < 2; col++) {
+        int x = col ? 412 : MARGIN;
+        text(s_busy, &font_s, C_TEXT, x, 104, 0, col ? "Memory" : "CPU");
+        for (int i = 0; i < TOP; i++) {
+            top_t *t = &s_top[col][i];
+            t->row = box(s_busy, x, 140 + i * 76, 364, 72, C_BG);
+            t->name = text(t->row, &font_s, C_TEXT, 76, 4, 172, "");
+            t->val = text(t->row, &font_m, C_TEXT, 234, 0, 130, "");
+            lv_obj_set_style_text_align(t->val, LV_TEXT_ALIGN_RIGHT, 0);
+            lv_obj_t *track = box(t->row, 76, 46, 288, 14, C_WELL);
+            lv_obj_set_style_radius(track, 5, 0);
+            t->bar = box(track, 0, 0, 0, 14, C_BAR);
+            lv_obj_set_style_radius(t->bar, 5, 0);
+            lv_obj_add_flag(t->row, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_event_cb(t->row, on_top, LV_EVENT_SHORT_CLICKED, t);
+        }
+    }
+    s_busy_note = text(s_busy, &font_m, C_TEXT, 60, 220, 0, "");
+    lv_obj_set_width(s_busy_note, 680);
+    lv_label_set_long_mode(s_busy_note, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_align(s_busy_note, LV_TEXT_ALIGN_CENTER, 0);
+}
+
+static void update_usage(void)
+{
+    const char *note = s_usage_state == USAGE_TOO_OLD ? "This needs a newer Unraid API than your server has"
+                       : s_usage_state == USAGE_FAILED ? "Unraid isn't sending this right now. Trying again."
+                       : s_usage_state == USAGE_WAITING || !s_n_usage ? "Measuring..." : "";
+    set_text(s_busy_note, note);
+    for (int col = 0; col < 2; col++) {
+        bool used[MAX_CONTAINERS] = {false};
+        float most = 0;
+        for (int i = 0; i < TOP; i++) {
+            top_t *t = &s_top[col][i];
+            int best = -1;
+            float top = -1;
+            for (int k = 0; k < s_m.n_containers && !*note; k++) {
+                const usage_t *u = used[k] ? NULL : usage_of(s_m.containers[k].id);
+                float v = !u ? -1 : col ? u->gb : cpu_share(u);
+                if (v > top) top = v, best = k;
+            }
+            set_hidden(t->row, best < 0);
+            if (best < 0) continue;
+            used[best] = true;
+            if (!i) most = top;
+            const char *name = s_m.containers[best].name;
+            bool icon = icons_find(name) != NULL;
+            if (!t->tile || strcmp(t->shown, name) || t->icon != icon) {
+                if (t->tile) lv_obj_delete(t->tile);
+                t->tile = icon_tile(t->row, 0, 2, 64, name, false);
+                t->icon = icon;
+                snprintf(t->shown, sizeof t->shown, "%s", name);
+                set_text(t->name, name);
+            }
+            char b[24];
+            if (col) fmt_gb(b, sizeof b, top);
+            else fmt_cpu(b, sizeof b, top);
+            set_text(t->val, b);
+            int w = most > 0 ? (int)(288 * top / most) : 0;
+            if (w < 6) w = 6;
+            if (lv_obj_get_style_width(t->bar, 0) != w) lv_obj_set_width(t->bar, w);
+        }
+    }
+}
+
+// ---------- one container ----------
+static const char *verb(act_t a) { return a == ACT_START ? "Start" : a == ACT_STOP ? "Stop" : "Restart"; }
+
+static void box_go(act_t act)
+{
+    int i = box_index();
+    if (i < 0 || !s_control || !*s_m.containers[i].id) return;
+    s_box_state = BOX_BUSY;
+    s_box_act = act;
+    s_box_tick = lv_tick_get();
+    strcpy(s_box_busy, s_box);
+    s_control(s_m.containers[i].id, act);
+}
+
+static void on_button(lv_event_t *e)
+{
+    int what = (int)(intptr_t)lv_event_get_user_data(e);  // an act_t, or 10 for "I'm sure", or 11 for Cancel
+    if (s_box_state == BOX_BUSY) return;
+    s_box_note[0] = 0;
+    if (what == 10) box_go(s_box_act);
+    else if (what == 11) s_box_state = BOX_READY;
+    else if (what == ACT_START) box_go(ACT_START);
+    else s_box_state = BOX_SURE, s_box_act = (act_t)what, s_box_tick = lv_tick_get();
+    refresh();
+}
+
+static void button(int x, int w, lv_color_t c, const char *label, int what)
+{
+    lv_obj_t *b = box(s_boxp, x, 320, w, 124, c);
+    lv_obj_set_style_radius(b, 14, 0);
+    lv_obj_center(text(b, &font_l, C_TEXT, 0, 0, 0, label));
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(b, on_button, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)what);
+}
+
+static void update_box(void)
+{
+    int i = box_index();
+    if (i < 0) {  // removed in Unraid
+        ui_show_page(s_box_from);
+        return;
+    }
+    const container_t *c = &s_m.containers[i];
+    if (s_box_state == BOX_SURE && lv_tick_elaps(s_box_tick) > SURE_MS) s_box_state = BOX_READY;
+    uint32_t h = 3 + s_box_state * 8 + s_box_act + c->running * 64 + (icons_find(c->name) != NULL) * 128;
+    for (const char *p = s_box_note; *p; p++) h = h * 31 + (uint8_t)*p;
+    if (h != s_box_shape) {
+        char b[100] = "";
+        s_box_shape = h;
+        lv_obj_clean(s_boxp);
+        icon_tile(s_boxp, MARGIN, 122, ICON_PX, c->name, !c->running && !c->level);
+        s_box_cpu = text(s_boxp, &font_xl, C_TEXT, 160, 112, 230, "");
+        s_box_ram = text(s_boxp, &font_xl, C_TEXT, 410, 112, 366, "");
+        text(s_boxp, &font_s, C_TEXT, 160, 182, 0, c->running ? "CPU" : "");
+        text(s_boxp, &font_s, C_TEXT, 410, 182, 0, c->running ? "Memory" : "");
+        if (s_box_state == BOX_BUSY && strcmp(s_box, s_box_busy)) snprintf(b, sizeof b, "Waiting for %s to finish", s_box_busy);
+        else if (s_box_state == BOX_BUSY)
+            snprintf(b, sizeof b, "%s...", s_box_act == ACT_START ? "Starting" : s_box_act == ACT_STOP ? "Stopping" : "Restarting");
+        else if (s_box_state == BOX_SURE) snprintf(b, sizeof b, "%s it?", verb(s_box_act));
+        else snprintf(b, sizeof b, "%s", s_box_note);
+        lv_obj_t *l = text(s_boxp, &font_m, *s_box_note && s_box_state == BOX_READY ? C_WARN : C_TEXT, MARGIN, 226, 752, b);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_height(l, LV_SIZE_CONTENT);
+        // Cancel takes the place of the button just pressed, so pressing twice never stops anything.
+        if (s_box_state == BOX_SURE) {
+            bool left = s_box_act == ACT_STOP;
+            button(left ? MARGIN : 408, 368, C_BADBG, verb(s_box_act), 10);
+            button(left ? 408 : MARGIN, 368, C_WELL, "Cancel", 11);
+        } else if (s_box_state == BOX_READY && c->running) {
+            button(MARGIN, 368, C_FILL, "Restart", ACT_RESTART);
+            button(408, 368, C_WELL, "Stop", ACT_STOP);
+        } else if (s_box_state == BOX_READY) button(MARGIN, 752, C_FILL, "Start", ACT_START);
+    }
+    const usage_t *u = c->running ? usage_of(c->id) : NULL;
+    char v[24] = "";
+    if (u) fmt_cpu(v, sizeof v, cpu_share(u));
+    else if (c->running) strcpy(v, "-");
+    set_text(s_box_cpu, v);
+    if (u) fmt_gb(v, sizeof v, u->gb);
+    set_text(s_box_ram, v);
+}
+
+// ---------- the dots ----------
 // One mark for each page, the long one being where you are, coloured when that page holds trouble.
+static int spots(void) { return 1 + sheets() + (s_m.have_containers ? 1 : 0); }
+static int spot(void) { return s_page == PAGE_CONTAINERS ? 1 + s_sheet : s_page == PAGE_USAGE ? 1 + sheets() : 0; }
+
 static void update_dots(void)
 {
-    int n = 1 + sheets(), here = s_page == PAGE_CONTAINERS ? 1 + s_sheet : 0;
+    int n = spots(), here = spot();
     int stats = LVL_OK, boxes = containers_bad() ? LVL_WARN : LVL_OK;
     for (int i = 0; i < s_m.n_issues; i++)
         if (!s_m.issues[i].container && s_m.issues[i].level > stats) stats = s_m.issues[i].level;
-    set_hidden(s_dots, is_list() || !s_have_model);
-    uint32_t shape = 1 + n * 64 + here * 8 + stats * 2 + (boxes ? 1 : 0) + stats * 1024;
+    set_hidden(s_dots, is_open() || !s_have_model);
+    uint32_t shape = 1 + n * 4096 + here * 64 + stats * 8 + boxes;
     if (shape == s_dot_shape) return;
     s_dot_shape = shape;
     lv_obj_clean(s_dots);
@@ -574,11 +811,19 @@ static void build_list(void)
 // ---------- moving around ----------
 static void refresh(void)
 {
+    if (s_page == PAGE_BOX) {
+        update_box();
+        if (s_page != PAGE_BOX) return;  // it has gone, and another page is already showing
+    }
     set_hidden(s_stats, s_page != PAGE_STATS || !s_have_model);
     set_hidden(s_grid, s_page != PAGE_CONTAINERS);
+    set_hidden(s_busy, s_page != PAGE_USAGE);
+    set_hidden(s_boxp, s_page != PAGE_BOX);
     set_hidden(s_list, !is_list());
     if (s_page == PAGE_CONTAINERS) update_grid();
+    if (s_page == PAGE_USAGE) update_usage();
     if (is_list()) build_list();
+    s_usage_wanted = s_page == PAGE_USAGE || s_page == PAGE_BOX;
     update_dots();
     update_band();
 }
@@ -586,33 +831,40 @@ static void refresh(void)
 void ui_show_page(ui_page_t page)
 {
     if (page != PAGE_STATS && !s_have_model) return;
-    if (page != s_page) s_sheet = 0;
+    if (page == PAGE_STATS || is_list()) s_sheet = 0;
     s_page = page;
-    s_picked = -1;
     lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
     refresh();
 }
 
+void ui_show_container(const char *name) { open_box(name); }
+
+static void back(void) { ui_show_page(s_page == PAGE_BOX ? s_box_from : PAGE_STATS); }
+
 static void step(int by)
 {
-    if (is_list()) {
-        if (by < 0) ui_show_page(PAGE_STATS);
+    if (is_open()) {
+        if (by < 0) back();
         return;
     }
-    int at = (s_page == PAGE_CONTAINERS ? 1 + s_sheet : 0) + by;
-    if (at < 0 || at > sheets()) return;
-    ui_show_page(at ? PAGE_CONTAINERS : PAGE_STATS);
-    s_sheet = at ? at - 1 : 0;
-    refresh();
+    int at = spot() + by;
+    if (at < 0 || at >= spots()) return;
+    s_sheet = at >= 1 && at <= sheets() ? at - 1 : s_sheet;
+    ui_show_page(!at ? PAGE_STATS : at <= sheets() ? PAGE_CONTAINERS : PAGE_USAGE);
 }
 
-static void on_band(lv_event_t *e) { ui_show_page(is_list() ? PAGE_STATS : PAGE_ALERTS); }
+static void on_band(lv_event_t *e)
+{
+    if (is_open()) back();
+    else ui_show_page(PAGE_ALERTS);
+}
+
 static void on_bays(lv_event_t *e) { ui_show_page(PAGE_DRIVES); }
 
 static void on_dots(lv_event_t *e)
 {
-    int at = s_page == PAGE_CONTAINERS ? 1 + s_sheet : 0;
-    step(at == sheets() ? -at : 1);
+    if (spot() == spots() - 1) ui_show_page(PAGE_STATS);
+    else step(1);
 }
 
 static void on_swipe(lv_event_t *e)
@@ -668,6 +920,9 @@ void ui_init(void)
     s_line = lv_chart_add_series(s_chart, C_BAR, LV_CHART_AXIS_PRIMARY_Y);
 
     s_grid = layer();
+    s_boxp = layer();
+    s_busy = layer();
+    build_usage();
     s_list = box(s_main, MARGIN, BAND_H + 6, 760, 480 - BAND_H - 6, C_BG);
     lv_obj_add_flag(s_list, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_scroll_dir(s_list, LV_DIR_VER);
@@ -703,6 +958,7 @@ void ui_set_model(const model_t *m)
     s_link = LINK_OK;
     lv_obj_set_style_opa(s_stats, LV_OPA_COVER, 0);
     lv_obj_set_style_opa(s_grid, LV_OPA_COVER, 0);
+    lv_obj_set_style_opa(s_busy, LV_OPA_COVER, 0);
     update_bays();
     update_gauges();
     push_history();
@@ -716,6 +972,7 @@ void ui_set_link(ui_link_t link, const char *server)
     s_link = link;
     lv_obj_set_style_opa(s_stats, LV_OPA_30, 0);
     lv_obj_set_style_opa(s_grid, LV_OPA_30, 0);
+    lv_obj_set_style_opa(s_busy, LV_OPA_30, 0);
     update_band();
 }
 
@@ -728,13 +985,33 @@ void ui_set_connection(const char *signal, bool good, const char *history)
 
 void ui_icons_changed(void)
 {
-    if (s_page == PAGE_CONTAINERS) update_grid();
+    if (s_page == PAGE_CONTAINERS || s_page == PAGE_USAGE || s_page == PAGE_BOX) refresh();
+}
+
+void ui_set_usage(usage_state_t state, const usage_t *list, int n)
+{
+    s_usage_state = state;
+    s_n_usage = n > MAX_CONTAINERS ? MAX_CONTAINERS : n;
+    memcpy(s_usage, list, s_n_usage * sizeof *list);
+    if (s_page == PAGE_USAGE) update_usage();
+    else if (s_page == PAGE_BOX) refresh();
+}
+
+bool ui_usage_wanted(void) { return s_usage_wanted; }
+void ui_on_control(ui_control_t cb) { s_control = cb; }
+
+void ui_control_done(const char *problem)
+{
+    s_box_state = BOX_READY;
+    snprintf(s_box_note, sizeof s_box_note, "%s", problem && !strcmp(s_box, s_box_busy) ? problem : "");
+    refresh();
 }
 
 void ui_tick(void)
 {
     if (s_setup) return;
     if (s_page != PAGE_STATS && lv_display_get_inactive_time(NULL) > PAGE_TIMEOUT_MS) ui_show_page(PAGE_STATS);
+    else if (s_page == PAGE_BOX && s_box_state == BOX_SURE) refresh();
     else update_band();
 }
 

@@ -1,6 +1,8 @@
 // Runs the dashboard's real screen and Unraid code on a PC, against a server on 127.0.0.1.
 // usage: preview PORT KEY PAGE OUT.raw [ICON_DIR [POLLS [IGNORE]]]
-// PAGE: stats drives containers alerts lost nowifi start setup, or "text" to print what was understood
+// PAGE: stats drives containers usage alerts lost nowifi start setup, or "text" to print what was understood.
+//       box:NAME shows one container, sure:NAME after its Stop button, busy:NAME while it stops, denied:NAME after a refusal.
+//       start:NAME stop:NAME restart:NAME send the order to the server and print the result.
 #include <arpa/inet.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -69,6 +71,46 @@ static void print(const model_t *m, unraid_result_t r, const char *detail)
     for (int i = 0; i < m->n_notes; i++) printf("note %d %s | %s\n", m->notes[i].level, m->notes[i].text, m->notes[i].detail);
 }
 
+// Made-up figures in the form Unraid streams them, through the real reader
+static void fake_usage(const model_t *m)
+{
+    static usage_t list[MAX_CONTAINERS];
+    int n = 0;
+    for (int i = 0; i < m->n_containers; i++) {
+        char t[400];
+        uint32_t h = 0;
+        for (const char *p = m->containers[i].name; *p; p++) h = h * 33 + (uint8_t)*p;
+        if (!m->containers[i].running) continue;
+        double mb = 60 + h % 97 * (h % 97) * 0.35;
+        snprintf(t, sizeof t, "{\"id\":\"1\",\"type\":\"next\",\"payload\":{\"data\":{\"dockerContainerStats\":{\"id\":\"srv:%s\",\"cpuPercent\":%.2f,\"memUsage\":\"%.*f%s / 31.2GiB\"}}}}",
+                 m->containers[i].id, h % 53 * (h % 53) / 29.0, mb > 1024 ? 3 : 1, mb > 1024 ? mb / 1024 : mb, mb > 1024 ? "GiB" : "MiB");
+        if (unraid_feed(t, &list[n]) == FEED_USAGE) n++;
+    }
+    ui_set_usage(USAGE_OK, list, n);
+}
+
+static void ignore_order(const char *id, act_t act) { (void)id; (void)act; }
+
+static void press(lv_obj_t *o, const char *label)
+{
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) {
+        lv_obj_t *c = lv_obj_get_child(o, i);
+        if (lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN)) continue;
+        if (lv_obj_check_type(c, &lv_label_class) && !strcmp(lv_label_get_text(c), label) && lv_obj_has_flag(o, LV_OBJ_FLAG_CLICKABLE)) {
+            lv_obj_send_event(o, LV_EVENT_SHORT_CLICKED, NULL);
+            return;
+        }
+        press(c, label);
+    }
+}
+
+static const container_t *container(const model_t *m, const char *name)
+{
+    for (int i = 0; i < m->n_containers; i++)
+        if (!strcmp(m->containers[i].name, name)) return &m->containers[i];
+    return NULL;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 5) return 2;
@@ -88,12 +130,28 @@ int main(int argc, char **argv)
         if (r == UNRAID_OK) ui_set_model(unraid_model(u));
         else ui_set_link(r == UNRAID_NO_REPLY ? LINK_NO_SERVER : r == UNRAID_KEY_REFUSED ? LINK_KEY_REFUSED : r == UNRAID_DENIED ? LINK_DENIED : r == UNRAID_HTTPS ? LINK_HTTPS : LINK_NOT_API, "192.168.1.10");
         if (unraid_icons_due(u) && argc > 5) load_icons(argv[5], unraid_model(u));
-        if (polls > 200 && i % 7 == 0) ui_show_page(i / 7 % 4);
+        if (polls > 200 && i % 7 == 0) ui_show_page(i / 7 % 5), fake_usage(unraid_model(u));
         lv_timer_handler();
     }
     if (!strcmp(page, "text")) return print(unraid_model(u), r, unraid_detail(u)), free(u), 0;
     ui_set_connection("Wi-Fi signal good (-58 dBm)", true, "2 drops since the screen started. Last: 2:14 for 48 s, no answer in 10 s");
-    ui_show_page(!strcmp(page, "drives") ? PAGE_DRIVES : !strcmp(page, "containers") ? PAGE_CONTAINERS : !strcmp(page, "alerts") ? PAGE_ALERTS : PAGE_STATS);
+    const char *colon = strchr(page, ':');
+    const container_t *c = colon ? container(unraid_model(u), colon + 1) : NULL;
+    if (colon && !c) return puts("no such container"), 1;
+    if (c && (!strncmp(page, "start:", 6) || !strncmp(page, "stop:", 5) || !strncmp(page, "restart:", 8))) {
+        r = unraid_control(u, c->id, page[2] == 'a' ? ACT_START : page[2] == 'o' ? ACT_STOP : ACT_RESTART);
+        printf("order %d '%s', ", r, unraid_detail(u));
+        r = unraid_poll(u, ms += 5000);
+        c = container(unraid_model(u), colon + 1);
+        return printf("then %d %s\n", r, c ? c->state : "gone"), free(u), 0;
+    }
+    ui_on_control(ignore_order);
+    fake_usage(unraid_model(u));
+    ui_show_page(!strcmp(page, "drives") ? PAGE_DRIVES : !strcmp(page, "containers") ? PAGE_CONTAINERS : !strcmp(page, "alerts") ? PAGE_ALERTS : !strcmp(page, "usage") ? PAGE_USAGE : PAGE_STATS);
+    if (c) ui_show_container(c->name);
+    if (c && *page != 'b' && *page) press(lv_screen_active(), "Stop");
+    if (c && *page == 'd') press(lv_screen_active(), "Stop"), ui_control_done("This key can only read. The README says how to change it.");
+    if (c && !strncmp(page, "busy", 4)) press(lv_screen_active(), "Stop"), press(lv_screen_active(), "Stop");
     if (!strcmp(page, "lost")) ui_set_link(LINK_NO_SERVER, "192.168.1.10");
     if (!strcmp(page, "nowifi")) ui_set_link(LINK_NO_WIFI, "192.168.1.10");
     if (!strcmp(page, "setup")) ui_show_setup("Unraid-Dash-4F2A", "k7mw3xpt", "http://192.168.4.1");

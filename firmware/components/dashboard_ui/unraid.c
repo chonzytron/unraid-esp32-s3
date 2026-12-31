@@ -6,7 +6,7 @@
 #include "cJSON.h"
 
 // Fields that not every Unraid 7.2 or later has. Each is dropped for good the first time the server refuses it.
-enum { OPT_NETWORK = 1, OPT_CPU_TEMP = 2, OPT_ICON_URL = 4, OPT_UPS = 8, OPT_LIMITS = 16, OPT_HISTORY = 32 };
+enum { OPT_NETWORK = 1, OPT_CPU_TEMP = 2, OPT_ICON_URL = 4, OPT_UPS = 8, OPT_LIMITS = 16, OPT_HISTORY = 32, OPT_RESTART = 64, OPT_THREADS = 128 };
 
 struct unraid {
     unraid_post_t post;
@@ -163,6 +163,15 @@ static const cJSON *ask_optional(unraid_t *u, unsigned opt, const char *query, c
     const cJSON *d = ask(u, query, root, &why, &unknown);
     if (!d && (unknown || why == UNRAID_DENIED || why == UNRAID_KEY_REFUSED)) u->opts &= ~opt;
     return d;
+}
+
+// Ids look like "server:container". The first half is optional, so only the second is kept.
+static void short_id(char *dst, size_t cap, const char *id)
+{
+    const char *colon = strrchr(id, ':');
+    size_t n = 0;
+    for (id = colon ? colon + 1 : id; isalnum((unsigned char)*id) && n + 1 < cap; id++) dst[n++] = *id;
+    dst[n] = 0;
 }
 
 // ---------- drives ----------
@@ -390,7 +399,7 @@ static void read_containers(unraid_t *u, uint32_t now)
     unraid_result_t why;
     bool unknown;
     model_t *m = &u->m;
-    const cJSON *list = at(at(ask(u, "{docker{containers{names state status}}}", &root, &why, &unknown), "docker"), "containers"), *it;
+    const cJSON *list = at(at(ask(u, "{docker{containers{id names state status}}}", &root, &why, &unknown), "docker"), "containers"), *it;
     if (!list) {
         cJSON_Delete(root);
         if (now - u->docker_ok > 90000) m->have_containers = false;
@@ -412,6 +421,7 @@ static void read_containers(unraid_t *u, uint32_t now)
         container_t tmp = {0}, *c = m->n_containers < MAX_CONTAINERS ? &m->containers[m->n_containers++] : &tmp;
         memset(c, 0, sizeof *c);
         clean(c->name, sizeof c->name, name);
+        short_id(c->id, sizeof c->id, str(it, "id"));
         container_state(c, str(it, "state"), str(it, "status"));
         if (ignored(u, c->name)) c->level = LVL_OK;
         m->containers_running += c->running;
@@ -448,6 +458,60 @@ static void read_icon_addresses(unraid_t *u)
         u->icons_due = true;
     }
     cJSON_Delete(root);
+}
+
+static unraid_result_t change(unraid_t *u, const char *id, const char *verb, bool *unknown)
+{
+    char q[160];
+    cJSON *root;
+    unraid_result_t why;
+    snprintf(q, sizeof q, "mutation{docker{%s(id:\\\"%s\\\"){id}}}", verb, id);
+    u->detail[0] = 0;
+    ask(u, q, &root, &why, unknown);
+    cJSON_Delete(root);
+    // Docker answers 304 when the container is already as asked
+    return strstr(u->detail, "code 304") ? UNRAID_OK : why;
+}
+
+unraid_result_t unraid_control(unraid_t *u, const char *id, act_t act)
+{
+    bool unknown = false;
+    unraid_result_t r;
+    u->t_docker = 0;  // whatever comes of it, the next poll looks again
+    if (act == ACT_RESTART && (u->opts & OPT_RESTART)) {
+        r = change(u, id, "restart", &unknown);
+        if (!unknown) return r;
+        u->opts &= ~OPT_RESTART;
+    }
+    if (act == ACT_START) return change(u, id, "start", &unknown);
+    r = change(u, id, "stop", &unknown);
+    if (act == ACT_STOP || r == UNRAID_DENIED || r == UNRAID_KEY_REFUSED) return r;
+    return change(u, id, "start", &unknown);  // older versions have no restart. Even if the stop failed, don't leave it off.
+}
+
+feed_t unraid_feed(const char *message, usage_t *out)
+{
+    cJSON *root = cJSON_Parse(message);
+    const char *type = str(root, "type");
+    feed_t f = !strcmp(type, "connection_ack") ? FEED_READY : !strcmp(type, "ping") ? FEED_PING : FEED_OTHER;
+    const cJSON *p = at(root, "payload"), *errors = cJSON_IsArray(p) ? p : at(p, "errors");
+    const cJSON *s = at(at(p, "data"), "dockerContainerStats");
+    if (cJSON_GetArraySize(errors)) {
+        const char *msg = str(cJSON_GetArrayItem(errors, 0), "message");
+        f = has(msg, "Cannot query field") || has(msg, "not configured") ? FEED_TOO_OLD : FEED_REFUSED;
+    } else if (!strcmp(type, "next") && cJSON_IsObject(s)) {
+        static const struct { const char *unit; float gb; } units[] = {{"TiB", 1024}, {"GiB", 1}, {"MiB", 1 / 1024.f}, {"KiB", 1 / 1048576.f}, {"kiB", 1 / 1048576.f}};
+        char *unit;
+        float v = strtof(str(s, "memUsage"), &unit), k = 0;  // "512.3MiB / 31.1GiB"
+        for (size_t i = 0; i < sizeof units / sizeof *units; i++)
+            if (!strncmp(unit, units[i].unit, 3)) k = units[i].gb;
+        short_id(out->id, sizeof out->id, str(s, "id"));
+        out->cpu = (float)num(s, "cpuPercent", 0);
+        out->gb = v * k;
+        if (*out->id) f = FEED_USAGE;
+    }
+    cJSON_Delete(root);
+    return f;
 }
 
 // ---------- notifications, UPS, and things that rarely change ----------
@@ -524,6 +588,8 @@ static void read_slow(unraid_t *u)
         const cJSON *lim = at(at(ask_optional(u, OPT_LIMITS, "{info{display{hot max}}}", &root), "info"), "display");
         if (num(lim, "hot", 0) > 0) u->hot = (int)num(lim, "hot", 0);
         if (num(lim, "max", 0) > 0) u->max = (int)num(lim, "max", 0);
+        cJSON_Delete(root);
+        m->cpu_threads = (int)num(at(at(ask_optional(u, OPT_THREADS, "{info{cpu{threads}}}", &root), "info"), "cpu"), "threads", 0);
         cJSON_Delete(root);
     }
     const cJSON *t = at(at(at(ask_optional(u, OPT_CPU_TEMP, "{info{cpu{packages{temp}}}}", &root), "info"), "cpu"), "packages");
