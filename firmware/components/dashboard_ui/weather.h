@@ -18,4 +18,4 @@ void weather_place_url(char *url, size_t cap, const char *town);
 bool weather_place(const char *json, place_t *out);  // false when there is no such town
 void weather_url(char *url, size_t cap, const place_t *p);
 bool weather_read(const char *json, weather_t *out);
-const char *weather_words(int code);  // what a WMO weather code means
+const char *weather_words(int code, bool daylight);  // what a WMO weather code means

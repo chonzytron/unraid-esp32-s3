@@ -54,7 +54,7 @@ Anyone who can touch the screen can then stop a container. Unraid has no permiss
 
 Both are optional, and `--options` asks for them. They are on the setup page too.
 
-- **Weather** needs only a town. To set just that, add `--town "Sydney, New South Wales"` in place of `--options`. Temperature, chance of rain, UV and wind now, and the next four days, from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), which needs no account. The board sends it the town's name and position, and nothing else.
+- **Weather** needs only a town. To set just that, add `--town "Sydney, New South Wales"` in place of `--options`. Temperature, chance of rain, UV and wind now, and the next four days, from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), which needs no account. The board sends it the town's name and position, and nothing else. The day icons go by how many hours of sun are due, since the service's own icon for a day is its worst moment.
 - **Picture frame** needs your Immich address and a key. In Immich, open Account Settings > API Keys > New API Key, and tick only `asset.read`, `asset.view` and `album.read`. It shows random photos from everywhere, or from one album if you name it. It is made for Immich 3 and uses the preview images Immich already has, so nothing changes there. They have to be JPEG and not progressive, which is Immich's default.
 
 ## Page order
@@ -95,9 +95,21 @@ What gets flagged: disabled, missing or rebuilding drives, read errors, hot driv
 | Red and blue swapped, or odd colours | The board isn't this model. Swap the blue and red groups in `data_gpio_nums` in `firmware/main/board.c` and rebuild. |
 | Picture shifted or flickering | The same. It is on the setup page too. 16 is normal. |
 | Touch does nothing | The model on the back ends in R (resistive) or N (no touch) rather than C. The stats page still works. |
-| "Can't reach" your server | It shows after 45 seconds without an answer. Tap the top bar: the end of the Alerts page says how many drops there were, when, and why. Give the server a fixed IP in your router, and check the address with `--setup`. |
+| "Can't reach" your server | It shows after 45 seconds without an answer, with the reason under it. The end of the Alerts page lists the last three drops. See [Can't reach your server](#cant-reach-your-server). |
 | "API key refused" or "needs access" | Run the flash command with `--options` at the end. It gives you the command for a new key and asks for it. |
 | "This key can only read" | The key doesn't allow container controls. See [Start and stop containers](#start-and-stop-containers). |
+
+## Can't reach your server
+
+| Reason on the screen | What it means |
+|---|---|
+| It is on, but its API is not answering | The server takes the connection, then Unraid's API says nothing for 10 seconds. `unraid-api restart` in Unraid's terminal starts it afresh. |
+| Its API is off or restarting (502) | Unraid's web server is fine, but the API behind it has stopped. If it happens often, look in `/var/log/graphql-api.log`. |
+| The router stopped finding it by name | Only if you set the server by name. The screen goes on with the last address that worked. Giving it a fixed IP with `--setup` avoids this. |
+| The Wi-Fi link carried no data | The router didn't answer either. The screen starts its Wi-Fi link afresh by itself. |
+| The Wi-Fi was lost | The number is Espressif's reason code. Check the signal on the Alerts page. |
+| Its web server is not running | The server is on, but nothing listens at that address and port. |
+| No sign of it on the network | The router answers and the server doesn't. |
 
 ## Board details
 

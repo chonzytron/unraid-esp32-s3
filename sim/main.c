@@ -164,13 +164,13 @@ int main(int argc, char **argv)
     for (int i = 0; i < polls && strcmp(page, "start"); i++) {
         r = unraid_poll(u, ms += 5000);
         if (r == UNRAID_OK) ui_set_model(unraid_model(u));
-        else ui_set_link(r == UNRAID_NO_REPLY ? LINK_NO_SERVER : r == UNRAID_KEY_REFUSED ? LINK_KEY_REFUSED : r == UNRAID_DENIED ? LINK_DENIED : r == UNRAID_HTTPS ? LINK_HTTPS : LINK_NOT_API, "192.168.1.10");
+        else ui_set_link(r == UNRAID_NO_REPLY ? LINK_NO_SERVER : r == UNRAID_KEY_REFUSED ? LINK_KEY_REFUSED : r == UNRAID_DENIED ? LINK_DENIED : r == UNRAID_HTTPS ? LINK_HTTPS : LINK_NOT_API, "192.168.1.10", "");
         if (unraid_icons_due(u) && argc > 5) load_icons(argv[5], unraid_model(u));
         if (polls > 200 && i % 7 == 0) ui_show_page(i / 7 % 7), fake_usage(unraid_model(u));
         lv_timer_handler();
     }
     if (!strcmp(page, "text")) return print(unraid_model(u), r, unraid_detail(u)), free(u), 0;
-    ui_set_connection("Wi-Fi signal good (-58 dBm)", true, "2 drops since the screen started. Last: 2:14 for 48 s, no answer in 10 s");
+    ui_set_connection("Wi-Fi signal good (-58 dBm)", true, "2 drops since the screen started\n9:41 for 48 s: it is on, but its API is not answering\n2:14 for 15 s: the router stopped finding it by name");
     const char *colon = strchr(page, ':');
     const container_t *c = colon ? container(unraid_model(u), colon + 1) : NULL;
     if (colon && !c) return puts("no such container"), 1;
@@ -189,8 +189,8 @@ int main(int argc, char **argv)
     if (c && *page != 'b' && *page) press(lv_screen_active(), "Stop");
     if (c && *page == 'd') press(lv_screen_active(), "Stop"), ui_control_done("This key can only read. The README says how to change it.");
     if (c && !strncmp(page, "busy", 4)) press(lv_screen_active(), "Stop"), press(lv_screen_active(), "Stop");
-    if (!strcmp(page, "lost")) ui_set_link(LINK_NO_SERVER, "192.168.1.10");
-    if (!strcmp(page, "nowifi")) ui_set_link(LINK_NO_WIFI, "192.168.1.10");
+    if (!strcmp(page, "lost")) ui_set_link(LINK_NO_SERVER, "192.168.1.10", "it is on, but its API is not answering");
+    if (!strcmp(page, "nowifi")) ui_set_link(LINK_NO_WIFI, "192.168.1.10", "");
     if (!strcmp(page, "setup")) ui_show_setup("Unraid-Dash-4F2A", "k7mw3xpt", "http://192.168.4.1");
     lv_display_trigger_activity(NULL);
     for (int i = 0; i < 20; i++) ms += 40, ui_tick(), lv_timer_handler();

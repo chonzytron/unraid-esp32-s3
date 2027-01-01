@@ -15,7 +15,7 @@ void ui_init(void);
 // hidden, except stats, which goes last. NULL or empty: stats, containers, usage, weather, photos. Call before ui_set_model().
 void ui_set_order(const char *order);
 void ui_set_model(const model_t *m);                   // copies *m
-void ui_set_link(ui_link_t link, const char *server);  // server: address shown when it can't be reached
+void ui_set_link(ui_link_t link, const char *server, const char *why);  // what to show when it can't be reached
 void ui_set_connection(const char *signal, bool good, const char *history);  // shown on the Alerts page
 void ui_set_usage(usage_state_t state, const usage_t *list, int n);
 bool ui_usage_wanted(void);                            // whether anything on show needs ui_set_usage(). Safe without the lock.

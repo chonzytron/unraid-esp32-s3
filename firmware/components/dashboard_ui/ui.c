@@ -54,7 +54,7 @@ static BIG model_t s_m;
 static bool s_have_model;
 static uint32_t s_model_tick;
 static ui_link_t s_link = LINK_STARTING;
-static char s_server[72], s_signal[60], s_history[120];
+static char s_server[72], s_signal[60], s_history[400], s_why[90];
 static bool s_signal_good;
 static ui_page_t s_page;
 static int s_sheet;         // which page of container icons
@@ -221,29 +221,35 @@ static void band_level(int level, const char *title, const char *sub)
     else band(C_BG, C_TEXT, C_OK, LV_SYMBOL_OK, title, sub);
 }
 
+static void link_title(char *dst, size_t cap)
+{
+    if (s_link == LINK_NO_SERVER) snprintf(dst, cap, "Can't reach %.60s", *s_m.host ? s_m.host : s_server);
+    else snprintf(dst, cap, "%s", s_link == LINK_NO_WIFI ? "Wi-Fi is down" : s_link == LINK_KEY_REFUSED ? "API key refused" : s_link == LINK_DENIED ? "API key needs access"
+                  : s_link == LINK_NOT_API ? (s_have_model ? "Unraid's API has a problem" : "No Unraid API there") : s_link == LINK_HTTPS ? "Use an https:// address" : "Connecting");
+}
+
 static void band_no_link(void)
 {
-    char title[90], sub[120], last[24] = "";
+    char title[90], sub[130], last[24] = "";
     const char *hold = "Hold the screen 6 s for setup";
     if (s_have_model) {
         char c[8];
         fmt_clock(c, sizeof c, s_m.now, NULL);
         snprintf(last, sizeof last, "Last heard at %s", c);
     }
-    switch (s_link) {
-    case LINK_NO_WIFI:
-        band(C_WARN, C_DARK, C_DARK, LV_SYMBOL_WIFI, "Wi-Fi is down", s_have_model ? last : hold);
+    link_title(title, sizeof title);
+    if (s_link == LINK_NO_WIFI) {
+        band(C_WARN, C_DARK, C_DARK, LV_SYMBOL_WIFI, title, s_have_model ? last : hold);
         return;
-    case LINK_NO_SERVER:
-        snprintf(title, sizeof title, "Can't reach %s", *s_m.host ? s_m.host : s_server);
-        snprintf(sub, sizeof sub, "%s", s_have_model ? last : hold);
-        break;
-    case LINK_KEY_REFUSED: strcpy(title, "API key refused"), strcpy(sub, hold); break;
-    case LINK_DENIED: strcpy(title, "API key needs access"), strcpy(sub, "to ARRAY and INFO"); break;
-    case LINK_NOT_API: strcpy(title, "No Unraid API there"), strcpy(sub, hold); break;
-    case LINK_HTTPS: strcpy(title, "Use an https:// address"), strcpy(sub, hold); break;
-    default: band(C_BG, C_TEXT, C_MUTED, LV_SYMBOL_WIFI, "Connecting", ""); return;
     }
+    if (s_link == LINK_STARTING) {
+        band(C_BG, C_TEXT, C_MUTED, LV_SYMBOL_WIFI, title, "");
+        return;
+    }
+    bool say_why = s_have_model && *s_why && (s_link == LINK_NO_SERVER || s_link == LINK_NOT_API);
+    if (say_why) snprintf(sub, sizeof sub, "%s", s_why);
+    else snprintf(sub, sizeof sub, "%s", s_link == LINK_DENIED ? "to ARRAY and INFO" : s_link == LINK_NO_SERVER && s_have_model ? last : hold);
+    if (sub[0] >= 'a' && sub[0] <= 'z' && say_why) sub[0] -= 32;
     band_level(LVL_BAD, title, sub);
 }
 
@@ -345,7 +351,7 @@ static void update_frame(void)
     set_hidden(s_photo_alert, level == LVL_OK);
     if (level == LVL_OK) return;
     char t[100];
-    if (lost) snprintf(t, sizeof t, s_link == LINK_NO_WIFI ? "Wi-Fi is down" : "Can't reach %.60s", *s_m.host ? s_m.host : s_server);
+    if (lost) link_title(t, sizeof t);
     else snprintf(t, sizeof t, "%s", s_m.n_issues ? s_m.issues[0].text : "");
     if (t[0] >= 'a' && t[0] <= 'z') t[0] -= 32;
     set_text(s_photo_alert, t);
@@ -829,7 +835,7 @@ static void build_weather(void)
     sky_icon(MARGIN, 104, 112, w->code, !w->daylight);
     snprintf(b, sizeof b, "%d\u00B0", w->temp);
     text(s_sky, &font_xl, C_TEXT, 156, 108, 0, b);
-    text(s_sky, &font_s, C_TEXT, 156, 178, 160, weather_words(w->code));
+    text(s_sky, &font_s, C_TEXT, 156, 178, 160, weather_words(w->code, w->daylight));
     // Australia's health advice asks for sun protection from 3, and 8 and up is "very high"
     if (t->rain >= 0) snprintf(b, sizeof b, "%d%%", t->rain), fact(320, b, "Rain today", C_TEXT);
     if (t->uv >= 0) snprintf(b, sizeof b, "%d", t->uv), fact(476, b, "UV today", t->uv >= 8 ? C_BAD : t->uv >= 3 ? C_WARN : C_TEXT);
@@ -944,7 +950,7 @@ static void build_drives(void)
 
 static int alert_row(int y, int level, const char *t)
 {
-    char b[130];
+    char b[400];
     snprintf(b, sizeof b, "%s", t);
     if (b[0] >= 'a' && b[0] <= 'z') b[0] -= 32;
     lv_obj_t *l = lv_label_create(s_list);
@@ -1190,10 +1196,12 @@ void ui_set_model(const model_t *m)
     else refresh();
 }
 
-void ui_set_link(ui_link_t link, const char *server)
+void ui_set_link(ui_link_t link, const char *server, const char *why)
 {
     if (server) snprintf(s_server, sizeof s_server, "%s", server);
-    if (link == s_link) return;
+    bool same = link == s_link && !strcmp(why, s_why);
+    snprintf(s_why, sizeof s_why, "%s", why);
+    if (same) return;
     s_link = link;
     lv_obj_set_style_opa(s_stats, LV_OPA_30, 0);
     lv_obj_set_style_opa(s_grid, LV_OPA_30, 0);
