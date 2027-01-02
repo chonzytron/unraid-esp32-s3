@@ -29,8 +29,8 @@ static SemaphoreHandle_t s_ui;
 static volatile bool s_online;
 static TaskHandle_t s_task;
 static char s_tick[40];  // the to-do a tap asked to finish
-typedef enum { KIND_UNKNOWN, KIND_DATA, KIND_SERVER } kind_t;
-static kind_t s_kind;
+typedef enum { JOPLIN_UNKNOWN, JOPLIN_DATA, JOPLIN_SERVER } joplin_kind_t;
+static joplin_kind_t s_kind;
 static char s_session[80];
 static int64_t s_now_ms;
 
@@ -160,14 +160,14 @@ static int detect(char *base)
     st = request(url, "GET", NULL, NULL, NULL, 0, &text, 256);
     if (st == 200 && strstr(text, "JoplinClipperServer")) {
         free(text);
-        return KIND_DATA;
+        return JOPLIN_DATA;
     }
     free(text);
     snprintf(url, sizeof url, "%s/api/ping", base);
     st = request(url, "GET", NULL, NULL, NULL, 0, &text, 512);
     bool server = st == 200 && strstr(text, "\"status\"");
     free(text);
-    return server ? KIND_SERVER : KIND_UNKNOWN;
+    return server ? JOPLIN_SERVER : JOPLIN_UNKNOWN;
 }
 
 static const char *login(char *base)
@@ -348,25 +348,25 @@ static void joplin_task(void *arg)
     for (;;) {
         const char *problem = NULL;
         while (!s_online) sleep_ms(500);
-        if (s_kind == KIND_UNKNOWN) {
+        if (s_kind == JOPLIN_UNKNOWN) {
             s_kind = detect(base);
-            if (s_kind == KIND_UNKNOWN) problem = "Can't reach Joplin";
+            if (s_kind == JOPLIN_UNKNOWN) problem = "Can't reach Joplin";
         }
         if (!problem && *s_tick) {
             char id[40];
             strcpy(id, s_tick);
             s_tick[0] = 0;
-            problem = s_kind == KIND_DATA ? finish_data(base, id) : s_kind == KIND_SERVER ? finish_server(base, id) : "Can't reach Joplin";
+            problem = s_kind == JOPLIN_DATA ? finish_data(base, id) : s_kind == JOPLIN_SERVER ? finish_server(base, id) : "Can't reach Joplin";
             done(problem);
             problem = NULL;  // the list refresh below says if Joplin is still away
         }
         if (!problem && (ui_todos_wanted() || !have || *s_tick)) {
-            problem = s_kind == KIND_DATA ? load_data(base, list, &n) : s_kind == KIND_SERVER ? load_server(base, list, &n) : "Can't reach Joplin";
+            problem = s_kind == JOPLIN_DATA ? load_data(base, list, &n) : s_kind == JOPLIN_SERVER ? load_server(base, list, &n) : "Can't reach Joplin";
             if (!problem) have = true, show(list, n, NULL);
         }
         if (problem) {
             ESP_LOGW(TAG, "%s", problem);
-            if (s_kind == KIND_UNKNOWN) s_kind = detect(base);
+            if (s_kind == JOPLIN_UNKNOWN) s_kind = detect(base);
             show(have ? list : NULL, have ? n : 0, problem);
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TODO_AGAIN_MS));
             continue;

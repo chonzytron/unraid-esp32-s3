@@ -378,7 +378,7 @@ static void band_calendar(void)
         return;
     }
     local_now(&t);
-    snprintf(date, sizeof date, "%02d/%02d/%04d", t.tm_mday, t.tm_mon + 1, t.tm_year + 1900);
+    snprintf(date, sizeof date, "%02d/%02d/%04d", t.tm_mday % 100, (t.tm_mon + 1) % 100, (t.tm_year + 1900) % 10000);
     band(C_BG, C_TEXT, C_BAR, LV_SYMBOL_OK, date, days[t.tm_wday]);
 }
 
@@ -1044,7 +1044,7 @@ static void build_calendar(void)
     text(s_cal, &font_m, C_TEXT, MARGIN, 112, 280, b);
     {
         char y[8];
-        snprintf(y, sizeof y, "%d", year);
+        snprintf(y, sizeof y, "%d", year % 10000);
         text(s_cal, &font_s, C_MUTED, MARGIN + 200, 118, 80, y);
     }
     cal_button(520, "<", -1);

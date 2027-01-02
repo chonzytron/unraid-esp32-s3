@@ -19,7 +19,7 @@ unraid-api apikey --create --name "ESP32 Dashboard" --roles GUEST --permissions 
 **2. Flash and set up.** Plug the board into your PC and paste this there:
 
 ```bash
-python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/main/flash.py)
+python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/cursor/joplin-todo-page-7f73/flash.py)
 ```
 
 It finds the board, flashes it, asks for your Wi-Fi, server address and key, checks the key with Unraid, and waits until the dashboard is up. This replaces whatever was on the board.
@@ -45,7 +45,7 @@ unraid-api apikey --delete --name "ESP32 Dashboard" --json >/dev/null; unraid-ap
 The old key stops working at once, so give the board the new one, on your PC:
 
 ```bash
-python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/main/flash.py) --options
+python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/cursor/joplin-todo-page-7f73/flash.py) --options
 ```
 
 Anyone who can touch the screen can then stop a container. Unraid has no permission for only starting and stopping: `DOCKER:UPDATE_ANY` also lets the key pause and update containers, though this screen never does. It can't remove them.

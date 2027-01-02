@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Puts the Unraid dashboard on the ESP32-8048S050C board over USB, then sets it up. For Fedora and other Linux.
 
-  python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/main/flash.py)
+  python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/cursor/joplin-todo-page-7f73/flash.py)
 
 Run the same command to update. Saved settings are kept.
   --options    also change the API key, the weather, the picture frame, Joplin or the page order, and keep the rest
@@ -14,7 +14,7 @@ Everything is downloaded to a temporary folder and removed at the end. Nothing i
 import argparse, fcntl, getpass, glob, hashlib, json, os, platform, re, select, shutil, socket, struct, subprocess, sys
 import tarfile, tempfile, termios, time, tty, urllib.error, urllib.parse, urllib.request
 
-REPO = "https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/main/prebuilt/"
+REPO = "https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/cursor/joplin-todo-page-7f73/prebuilt/"
 IMAGE = "unraid-dashboard-full.bin"
 ESPTOOL = "https://github.com/espressif/esptool/releases/download/v5.1.0/esptool-v5.1.0-linux-amd64.tar.gz"
 ESPTOOL_SHA256 = "49d572d50f6b1f089d1d81d3bd3bd357fbcc40f4f8fd4874f2dc51ad534abb01"

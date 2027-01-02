@@ -90,12 +90,13 @@ bool todo_from_note(const char *raw, todo_t *out)
     return true;
 }
 
-static void iso_utc(char out[28], int64_t ms)
+static void iso_utc(char out[40], int64_t ms)
 {
     time_t s = (time_t)(ms / 1000);
     struct tm t;
     gmtime_r(&s, &t);
-    snprintf(out, 28, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, (int)(ms % 1000));
+    snprintf(out, 40, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", (t.tm_year + 1900) % 10000, (t.tm_mon + 1) % 100, t.tm_mday % 100,
+             t.tm_hour % 100, t.tm_min % 100, t.tm_sec % 100, (int)((ms % 1000 + 1000) % 1000));
 }
 
 static bool set_prop(char *text, int cap, const char *key, const char *value)
@@ -118,7 +119,7 @@ static bool set_prop(char *text, int cap, const char *key, const char *value)
 
 bool todo_complete_note(const char *raw, int64_t now_ms, char *out, int cap)
 {
-    char done[24], when[28];
+    char done[24], when[40];
     if (!raw || !out || cap < 8 || (int)strlen(raw) >= cap) return false;
     memcpy(out, raw, strlen(raw) + 1);
     snprintf(done, sizeof done, "%lld", (long long)(now_ms > 0 ? now_ms : 1));
