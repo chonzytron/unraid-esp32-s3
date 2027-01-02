@@ -11,6 +11,7 @@ typedef struct {
     char town[48];                            // for the weather. Empty for no weather page
     char immich[112], immich_key[129];        // the picture frame. Empty for none
     char album[64];                           // empty for photos from everywhere
+    char joplin[112], joplin_user[80], joplin_key[129];  // to-dos. Empty address for none. Email only for Joplin Server
     char pages[64];                           // their order, for ui_set_order()
     char tz[56];                              // time zone in the form setenv("TZ") takes
     uint8_t day, night;                       // backlight, percent. night 0 = screen off

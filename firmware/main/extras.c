@@ -9,6 +9,7 @@
 #include "esp_timer.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
+#include "joplin.h"
 #include "photos.h"
 #include "ui.h"
 #include "weather.h"
@@ -27,7 +28,11 @@ static SemaphoreHandle_t s_ui;
 static volatile bool s_online;
 static TaskHandle_t s_photo_task;
 
-void extras_online(bool online) { s_online = online; }
+void extras_online(bool online)
+{
+    s_online = online;
+    joplin_online(online);
+}
 
 static void sleep_ms(int ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
 
@@ -227,4 +232,5 @@ void extras_start(const settings_t *s, SemaphoreHandle_t ui_lock)
         xTaskCreatePinnedToCoreWithCaps(photo_task, "photos", 10240, NULL, 1, &s_photo_task, 0, MALLOC_CAP_SPIRAM);
         ui_on_next_photo(next_photo);
     }
+    if (*s->joplin) joplin_start(s, ui_lock);
 }

@@ -42,7 +42,7 @@ static void on_line(const char *l)
 
 static void usb_task(void *arg)
 {
-    static char line[2048];
+    static char line[2560];
     size_t n = 0;
     uint8_t c;
     for (;;) {
