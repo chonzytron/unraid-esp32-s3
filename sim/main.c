@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include "icons.h"
 #include "photos.h"
+#include "todos.h"
 #include "ui.h"
 #include "unraid.h"
 
@@ -93,6 +94,7 @@ static void fake_usage(const model_t *m)
 static int from_file(void *f, uint8_t *b, int n) { return (int)fread(b, 1, n, f); }
 
 static void ignore_order(const char *id, act_t act) { (void)id; (void)act; }
+static void ignore_todo(const char *id) { (void)id; }
 
 static void press(lv_obj_t *o, const char *label)
 {
@@ -111,10 +113,10 @@ static void swipes(void)  // where a trip round the pages, a list and a minute's
 {
     extern void ui_test_step(int by);
     extern int ui_test_page(void);
-    static const char *names[] = {"stats", "containers", "usage", "weather", "photos", "drives", "alerts", "box"};
+    static const char *names[] = {"stats", "containers", "usage", "weather", "photos", "todos", "drives", "alerts", "box"};
     printf("starts on %s, forward:", names[ui_test_page()]);
-    for (int i = 0; i < 7; i++) ui_test_step(1), printf(" %s", names[ui_test_page()]);
-    for (int i = 0; i < 7; i++) ui_test_step(-1);
+    for (int i = 0; i < 8; i++) ui_test_step(1), printf(" %s", names[ui_test_page()]);
+    for (int i = 0; i < 8; i++) ui_test_step(-1);
     printf(". back on %s", names[ui_test_page()]);
     ui_test_step(1), ui_test_step(1);
     int at = ui_test_page();
@@ -152,6 +154,22 @@ int main(int argc, char **argv)
         if (f) json[fread(json, 1, sizeof json - 1, f)] = 0, fclose(f);
         if (path) ui_set_weather(getenv("PLACE") ? getenv("PLACE") : "Sydney, New South Wales", weather_read(json, &w) ? &w : NULL, NULL);
     }
+    if (strcmp(page, "notodos")) {
+        todo_t list[4] = {
+            {.id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", .title = "Buy milk", .due = 0},
+            {.id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", .title = "Pay the electricity bill", .due = 0},
+            {.id = "cccccccccccccccccccccccccccccccc", .title = "Book the car service", .due = 0},
+            {.id = "dddddddddddddddddddddddddddddddd", .title = "Water the plants", .due = 0},
+        };
+        int64_t now = (getenv("FAKE_NOW") ? atoll(getenv("FAKE_NOW")) : time(NULL)) * 1000;
+        list[0].due = now - 3600000;
+        list[1].due = now + 3600000;
+        list[2].due = now + 3 * 86400000LL;
+        todos_sort(list, 4);
+        ui_set_todos(list, 4, NULL);
+        if (!strcmp(page, "todos-empty")) ui_set_todos(NULL, 0, NULL);
+        if (!strcmp(page, "todos-problem")) ui_set_todos(NULL, 0, "Can't reach Joplin");
+    }
     if (getenv("PHOTO")) {
         static uint16_t px[PHOTO_W * PHOTO_H];
         FILE *f = fopen(getenv("PHOTO"), "rb");
@@ -166,7 +184,7 @@ int main(int argc, char **argv)
         if (r == UNRAID_OK) ui_set_model(unraid_model(u));
         else ui_set_link(r == UNRAID_NO_REPLY ? LINK_NO_SERVER : r == UNRAID_KEY_REFUSED ? LINK_KEY_REFUSED : r == UNRAID_DENIED ? LINK_DENIED : r == UNRAID_HTTPS ? LINK_HTTPS : LINK_NOT_API, "192.168.1.10", "");
         if (unraid_icons_due(u) && argc > 5) load_icons(argv[5], unraid_model(u));
-        if (polls > 200 && i % 7 == 0) ui_show_page(i / 7 % 7), fake_usage(unraid_model(u));
+        if (polls > 200 && i % 8 == 0) ui_show_page(i / 8 % 8), fake_usage(unraid_model(u));
         lv_timer_handler();
     }
     if (!strcmp(page, "text")) return print(unraid_model(u), r, unraid_detail(u)), free(u), 0;
@@ -182,9 +200,11 @@ int main(int argc, char **argv)
         return printf("then %d %s\n", r, c ? c->state : "gone"), free(u), 0;
     }
     ui_on_control(ignore_order);
+    ui_on_todo(ignore_todo);
     fake_usage(unraid_model(u));
     if (!strcmp(page, "swipes")) return swipes(), free(u), 0;
-    ui_show_page(!strcmp(page, "drives") ? PAGE_DRIVES : !strcmp(page, "containers") ? PAGE_CONTAINERS : !strcmp(page, "alerts") ? PAGE_ALERTS : !strcmp(page, "usage") ? PAGE_USAGE : !strcmp(page, "weather") ? PAGE_WEATHER : !strcmp(page, "photos") ? PAGE_PHOTOS : PAGE_STATS);
+    ui_show_page(!strcmp(page, "drives") ? PAGE_DRIVES : !strcmp(page, "containers") ? PAGE_CONTAINERS : !strcmp(page, "alerts") ? PAGE_ALERTS : !strcmp(page, "usage") ? PAGE_USAGE : !strcmp(page, "weather") ? PAGE_WEATHER : !strcmp(page, "photos") ? PAGE_PHOTOS : !strcmp(page, "todos") || !strcmp(page, "todos-empty") || !strcmp(page, "todos-problem") || !strcmp(page, "todos-tick") ? PAGE_TODOS : PAGE_STATS);
+    if (!strcmp(page, "todos-tick")) press(lv_screen_active(), "Buy milk");
     if (c) ui_show_container(c->name);
     if (c && *page != 'b' && *page) press(lv_screen_active(), "Stop");
     if (c && *page == 'd') press(lv_screen_active(), "Stop"), ui_control_done("This key can only read. The README says how to change it.");

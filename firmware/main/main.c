@@ -1,7 +1,7 @@
 // Unraid dashboard for the Sunton ESP32-8048S050C.
 // One task draws the screen. One task asks Unraid for its status every 5 seconds.
 // One task fetches container icons. One listens to what each container is using, while that is on show.
-// extras.c has one each for the weather and the picture frame, when they are set up.
+// extras.c has one each for the weather, the picture frame and Joplin to-dos, when they are set up.
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>

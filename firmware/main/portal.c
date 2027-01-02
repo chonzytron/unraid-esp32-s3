@@ -102,8 +102,17 @@ static esp_err_t on_page(httpd_req_t *r)
     httpd_resp_sendstr_chunk(r, "<label for=l>Immich album</label><input id=l name=album maxlength=63 autocorrect=off value=\"");
     put_escaped(r, s_cur.album);
     httpd_resp_sendstr_chunk(r, "\"><small>Optional. Empty shows photos from everywhere.</small>"
-                                "<label for=o>Page order</label><input id=o name=pages maxlength=63 autocapitalize=none autocorrect=off "
-                                "placeholder=\"stats, containers, usage, weather, photos\" value=\"");
+                                "<label for=q>Joplin address, for the to-do list</label><input id=q name=joplin maxlength=111 "
+                                "autocapitalize=none autocorrect=off placeholder=192.168.1.10:22300 value=\"");
+    put_escaped(r, s_cur.joplin);
+    httpd_resp_sendstr_chunk(r, "\"><small>Optional. Joplin Server, or Joplin's Data API. The README says which.</small>"
+                                "<label for=e>Joplin email</label><input id=e name=juser maxlength=79 autocapitalize=none autocorrect=off value=\"");
+    put_escaped(r, s_cur.joplin_user);
+    httpd_resp_sendstr_chunk(r, "\"><small>Only for Joplin Server. Leave empty for the Data API.</small>"
+                                "<label for=y>Joplin password or token</label><input id=y name=jkey type=password maxlength=128 autocomplete=off>");
+    if (*s_cur.joplin_key) httpd_resp_sendstr_chunk(r, "<small>Leave empty to keep the saved one.</small>");
+    httpd_resp_sendstr_chunk(r, "<label for=o>Page order</label><input id=o name=pages maxlength=63 autocapitalize=none autocorrect=off "
+                                "placeholder=\"stats, containers, usage, todos, weather, photos\" value=\"");
     put_escaped(r, s_cur.pages);
     snprintf(b, sizeof b,
              "\"><small>Optional. The first one comes up when the screen starts. Pages you leave out are hidden, except stats.</small>"
@@ -201,6 +210,10 @@ const char *portal_apply(const char *form)
     address(form, "immich", n.immich);
     secret(form, "ikey", n.immich_key);
     if (field(form, "album", v, sizeof n.album)) strcpy(n.album, v);
+    if (field(form, "joplin", v, sizeof v) && !*v) n.joplin[0] = n.joplin_user[0] = n.joplin_key[0] = 0;  // emptied, so forget the login too
+    address(form, "joplin", n.joplin);
+    if (field(form, "juser", v, sizeof n.joplin_user)) strcpy(n.joplin_user, v);
+    secret(form, "jkey", n.joplin_key);
     if (field(form, "pages", v, sizeof n.pages)) strcpy(n.pages, v);
     if (field(form, "ignore", v, sizeof n.ignore)) strcpy(n.ignore, v);
     field(form, "tz", v, sizeof n.tz);
@@ -218,7 +231,7 @@ const char *portal_apply(const char *form)
 
 static esp_err_t on_save(httpd_req_t *r)
 {
-    static char body[2048];  // one request at a time
+    static char body[2560];  // one request at a time
     if (r->content_len >= sizeof body) return httpd_resp_send_err(r, HTTPD_413_CONTENT_TOO_LARGE, "Too long");
     int got = 0;
     while (got < r->content_len) {

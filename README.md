@@ -1,6 +1,6 @@
 # Unraid dashboard for a 5 inch ESP32-S3 screen
 
-An always-on 800 x 480 screen that shows your Unraid server's health at a glance: drives, temperatures, parity checks, CPU, memory, network, alerts, what is using the server, and your containers with their icons. It can also show the weather, and photos from Immich. With a key that allows it, you can start, stop and restart containers too. It uses Unraid's own API, so nothing is added to the server.
+An always-on 800 x 480 screen that shows your Unraid server's health at a glance: drives, temperatures, parity checks, CPU, memory, network, alerts, what is using the server, and your containers with their icons. It can also show the weather, photos from Immich, and unfinished to-dos from Joplin. With a key that allows it, you can start, stop and restart containers too. A tap ticks a Joplin to-do off. It uses Unraid's own API, so nothing is added to the server.
 
 ![Screens](docs/screens.png)
 
@@ -25,7 +25,7 @@ python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s
 It finds the board, flashes it, asks for your Wi-Fi, server address and key, checks the key with Unraid, and waits until the dashboard is up. This replaces whatever was on the board.
 
 - **Updating:** run the same command. Your settings are kept.
-- **Changing the key, the weather, the picture frame or the page order:** add `--options` at the end. It updates the board too. Press Enter to leave something as it is, or type `-` to turn a page off.
+- **Changing the key, the weather, the picture frame, Joplin or the page order:** add `--options` at the end. It updates the board too. Press Enter to leave something as it is, or type `-` to turn a page off.
 - **Changing settings:** add `--setup` at the end, or hold a finger still on the screen for 6 seconds and use your phone.
 - **What it changes on your PC:** nothing lasting. It downloads to a temporary folder and removes it. It may ask for sudo to let your user reach the USB port until the board is unplugged. If Fedora's braille service (brltty) has taken the port, it asks before pausing it.
 
@@ -56,10 +56,11 @@ Both are optional, and `--options` asks for them. They are on the setup page too
 
 - **Weather** needs only a town. To set just that, add `--town "Sydney, New South Wales"` in place of `--options`. Temperature, chance of rain, UV and wind now, and the next four days, from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), which needs no account. The board sends it the town's name and position, and nothing else. The day icons go by how many hours of sun are due, since the service's own icon for a day is its worst moment.
 - **Picture frame** needs your Immich address and a key. In Immich, open Account Settings > API Keys > New API Key, and tick only `asset.read`, `asset.view` and `album.read`. It shows random photos from everywhere, or from one album if you name it. It is made for Immich 3 and uses the preview images Immich already has, so nothing changes there. They have to be JPEG and not progressive, which is Immich's default.
+- **To-dos** need your Joplin address and a login. Joplin Server, the usual Unraid app on port 22300, takes the account email and password. That only works while the notes are not encrypted. Joplin's Data API, usually port 41184, takes the Web Clipper token and no email: in Joplin, open Tools > Options > Web Clipper, turn the service on, and copy the token. The Data API has to be reachable from the rest of the network, which Joplin keeps on the machine itself unless something forwards the port. The screen shows unfinished to-dos, soonest first, and a tap ticks one off.
 
 ## Page order
 
-`--options` and the setup page both take the order you want to swipe through, such as `photos, weather, stats`. The names are `stats`, `containers`, `usage`, `weather` and `photos`. The first one comes up when the screen starts. Pages you leave out are hidden, except stats, which goes last because it says what is wrong with the server.
+`--options` and the setup page both take the order you want to swipe through, such as `photos, weather, stats`. The names are `stats`, `containers`, `usage`, `todos`, `weather` and `photos`. The first one comes up when the screen starts. Pages you leave out are hidden, except stats, which goes last because it says what is wrong with the server.
 
 ## Using it
 
@@ -68,6 +69,7 @@ Both are optional, and `--options` asks for them. They are on the setup page too
 - **Containers:** tap an icon for its state, what it is using, and its Restart, Stop or Start button. Stop and Restart ask you to confirm. Trouble gets a ring, and stopped containers fade.
 - **Usage:** the four containers using the most processor, as a share of the whole server, and the four using the most memory. Tap one to open it. Unraid only measures this while the page is open.
 - **Picture frame:** a new photo every 30 seconds, and a tap skips to the next. It stays up until you swipe away, and the other pages come back to it after a minute. Otherwise they go back to the first page. If something needs a look, a strip along the top says so.
+- **To-dos:** unfinished Joplin tasks, overdue ones first. Tap a row to tick it off. Anyone who can touch the screen can do that.
 - **Drives:** tap the drives for the full list. Drives that are asleep stay asleep.
 - **Night:** it dims from 22:00 to 06:30, and a touch wakes it for 30 seconds. Change this on the setup page.
 
@@ -82,6 +84,7 @@ What gets flagged: disabled, missing or rebuilding drives, read errors, hot driv
 - Unless you turn on container controls, the key can only read, and only the four things above plus its own profile. That last part is the `GUEST` role, which Unraid's command needs or it answers "Invalid data structure".
 - It is stored in the board's flash, not encrypted. Someone holding the board could copy it. If the board is lost, delete the key in Unraid under Settings > Management Access > API Keys.
 - The Immich key can see the photos of the account that made it, but can't change or delete anything. It is stored the same way.
+- The Joplin password or token can read the notes and tick to-dos off. It is stored the same way, and only sent to the Joplin address you entered.
 - The key is never shown again, logged, or sent anywhere but the address you entered. Icon downloads don't carry it.
 - With a plain address like `192.168.1.10`, the key crosses your home network unencrypted. If Unraid gives you an `https://...myunraid.net` address, enter that instead and the connection is encrypted and checked.
 - The board has no web page of its own except during setup, on its own password-protected Wi-Fi.

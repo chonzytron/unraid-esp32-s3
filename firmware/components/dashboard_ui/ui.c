@@ -5,11 +5,13 @@
 //   Usage        the containers using the most processor and memory
 //   Weather      now, and the next days, when a town is set
 //   Photos       a picture frame, when Immich is set up. It stays up, and the other pages come back to it
+//   To-dos       unfinished Joplin tasks, when Joplin is set up. A tap ticks one off
 // The pages go round, so the last one is one swipe back from the first. ui_set_order() changes their order.
 // Tapping the top bar opens Alerts, tapping the drives lists them, and tapping a container opens its buttons.
 #include "ui.h"
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include "icons.h"
 
@@ -81,14 +83,20 @@ static bool s_have_photos;
 static volatile bool s_photos_wanted;
 static void (*s_next_photo)(void);
 static lv_image_dsc_t s_photo;
-#define N_PAGES 5
-static ui_page_t s_order[N_PAGES] = {PAGE_STATS, PAGE_CONTAINERS, PAGE_USAGE, PAGE_WEATHER, PAGE_PHOTOS};
+static bool s_have_todos;
+static volatile bool s_todos_wanted;
+static todo_t s_todos[MAX_TODOS];
+static int s_n_todos;
+static char s_todo_note[96], s_todo_busy[40];
+static ui_todo_t s_todo_cb;
+#define N_PAGES 6
+static ui_page_t s_order[N_PAGES] = {PAGE_STATS, PAGE_CONTAINERS, PAGE_USAGE, PAGE_TODOS, PAGE_WEATHER, PAGE_PHOTOS};
 static int s_n_order = N_PAGES;
 static ui_page_t s_home;       // the page the others go back to: the first, or Photos once that has been opened
 static ui_page_t s_list_from;  // where Alerts or Drives was opened
 
 static lv_obj_t *s_main, *s_setup, *s_band, *s_icon, *s_title, *s_subtitle, *s_clock, *s_check;
-static lv_obj_t *s_stats, *s_grid, *s_busy, *s_boxp, *s_sky, *s_frame, *s_picture, *s_caption, *s_photo_clock, *s_photo_alert, *s_list, *s_bay_box, *s_dots;
+static lv_obj_t *s_stats, *s_grid, *s_busy, *s_boxp, *s_sky, *s_frame, *s_picture, *s_caption, *s_photo_clock, *s_photo_alert, *s_list, *s_todos_page, *s_todo_list, *s_bay_box, *s_dots;
 static bay_t s_bays[MAX_DRIVES];
 static int s_n_bays = -1;
 static uint32_t s_bay_shape, s_grid_shape, s_dot_shape;
@@ -98,6 +106,7 @@ static lv_chart_series_t *s_line;
 typedef struct { lv_obj_t *row, *tile, *name, *val, *bar; char shown[40]; bool icon; } top_t;
 static top_t s_top[2][TOP];
 static lv_obj_t *s_busy_note, *s_box_cpu, *s_box_ram;
+static void refresh(void);
 
 // ---------- helpers ----------
 static lv_color_t level_color(int l) { return l == LVL_BAD ? C_BAD : l == LVL_WARN ? C_WARN : C_OK; }
@@ -323,6 +332,34 @@ static void band_weather(void)
     band(C_BG, C_TEXT, C_BAR, LV_SYMBOL_GPS, *s_place ? s_place : "Weather", "Forecast from Open-Meteo.com");
 }
 
+static int todos_late(void)
+{
+    int n = 0, i;
+    int64_t now = clock_now() * 1000;
+    for (i = 0; i < s_n_todos; i++) n += s_todos[i].due && s_todos[i].due < now;
+    return n;
+}
+
+static void band_todos(void)
+{
+    char t[48], sub[96] = "";
+    int late = todos_late();
+    if (*s_todo_note) {
+        band_level(LVL_WARN, "To-dos", s_todo_note);
+        return;
+    }
+    if (!s_n_todos && !*s_todo_busy) {
+        band(C_BG, C_TEXT, C_OK, LV_SYMBOL_OK, "To-dos", s_have_todos ? "Nothing left" : "Getting the to-dos...");
+        return;
+    }
+    snprintf(t, sizeof t, "%d left", s_n_todos);
+    if (late == 1) strcpy(sub, "1 overdue");
+    else if (late) snprintf(sub, sizeof sub, "%d overdue", late);
+    else if (*s_todo_busy) strcpy(sub, "Saving...");
+    else strcpy(sub, "Tap one to tick it off");
+    band_level(late ? LVL_WARN : LVL_OK, t, sub);
+}
+
 static void band_list(void)
 {
     char t[64], sub[80] = "", a[16], b[16];
@@ -373,6 +410,7 @@ static void update_band(void)
     else if (s_page == PAGE_CONTAINERS) band_containers();
     else if (s_page == PAGE_USAGE) band_usage();
     else if (s_page == PAGE_WEATHER) band_weather();
+    else if (s_page == PAGE_TODOS) band_todos();
     else band_stats();
     if (s_have_model && s_m.now) {
         fmt_clock(c, sizeof c, clock_now(), NULL);
@@ -856,12 +894,76 @@ static void build_weather(void)
     }
 }
 
+// ---------- to-dos ----------
+static void fmt_due(char *b, size_t n, int64_t due_ms, int *late)
+{
+    static const char *days[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    static const char *months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    struct tm d, t;
+    time_t due, now;
+    *late = 0;
+    *b = 0;
+    if (!due_ms || !s_have_model || !s_m.now) return;
+    due = (time_t)(due_ms / 1000), now = (time_t)clock_now();
+    localtime_r(&due, &d);
+    localtime_r(&now, &t);
+    if (due < now) snprintf(b, n, "Overdue"), *late = 2;
+    else if (d.tm_year == t.tm_year && d.tm_yday == t.tm_yday) snprintf(b, n, "Today"), *late = 1;
+    else if (due < now + 6 * 86400) snprintf(b, n, "%s", days[d.tm_wday]);
+    else snprintf(b, n, "%d %s", d.tm_mday, months[d.tm_mon]);
+}
+
+static void on_todo(lv_event_t *e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (*s_todo_busy || i < 0 || i >= s_n_todos || !s_todo_cb) return;
+    strcpy(s_todo_busy, s_todos[i].id);
+    s_todo_note[0] = 0;
+    s_todo_cb(s_todos[i].id);
+    refresh();
+}
+
+static void build_todos(void)
+{
+    const int H = 64;
+    int32_t scroll = lv_obj_get_scroll_y(s_todo_list);
+    lv_obj_clean(s_todo_list);
+    if (!s_n_todos) {
+        lv_obj_t *l = text(s_todo_list, &font_m, C_TEXT, 0, 80, 740, *s_todo_note ? s_todo_note : "Nothing to do");
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_height(l, LV_SIZE_CONTENT);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        return;
+    }
+    for (int i = 0; i < s_n_todos; i++) {
+        const todo_t *t = &s_todos[i];
+        int y = i * H, late = 0;
+        char due[16];
+        bool busy = !strcmp(t->id, s_todo_busy);
+        lv_obj_t *row = box(s_todo_list, 0, y, 740, H - 2, C_BG);
+        lv_obj_t *mark = box(row, 0, 16, 32, 32, busy ? C_OK : C_WELL);
+        lv_obj_set_style_radius(mark, 6, 0);
+        fmt_due(due, sizeof due, t->due, &late);
+        text(row, &font_m, busy ? C_MUTED : C_TEXT, 48, 12, *due ? 520 : 680, t->title);
+        if (*due) {
+            lv_obj_t *l = text(row, &font_s, late == 2 ? C_BAD : late ? C_WARN : C_MUTED, 560, 16, 170, due);
+            lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
+        }
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+        lv_obj_add_event_cb(row, on_todo, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)i);
+        box(s_todo_list, 0, y + H - 2, 740, 2, C_WELL);
+    }
+    lv_obj_update_layout(s_todo_list);
+    lv_obj_scroll_to_y(s_todo_list, scroll, LV_ANIM_OFF);
+}
+
 // ---------- the dots ----------
 // One mark for each page, the long one being where you are, coloured when that page holds trouble.
 // How many swipes a page takes up. A page with nothing to show takes none.
 static int width_of(ui_page_t p)
 {
-    return p == PAGE_CONTAINERS ? sheets() : p == PAGE_USAGE ? s_m.have_containers : p == PAGE_WEATHER ? s_have_place : p == PAGE_PHOTOS ? s_have_photos : 1;
+    return p == PAGE_CONTAINERS ? sheets() : p == PAGE_USAGE ? s_m.have_containers : p == PAGE_WEATHER ? s_have_place : p == PAGE_PHOTOS ? s_have_photos
+           : p == PAGE_TODOS ? s_have_todos : 1;
 }
 
 static int spots(void)
@@ -900,7 +1002,7 @@ static int spot(void)
 static void update_dots(void)
 {
     int n = spots(), here = spot();
-    int stats = LVL_OK, boxes = containers_bad() ? LVL_WARN : LVL_OK;
+    int stats = LVL_OK, boxes = containers_bad() ? LVL_WARN : LVL_OK, todos = todos_late() ? LVL_WARN : LVL_OK;
     for (int i = 0; i < s_m.n_issues; i++)
         if (!s_m.issues[i].container && s_m.issues[i].level > stats) stats = s_m.issues[i].level;
     set_hidden(s_dots, is_open() || !s_have_model || s_page == PAGE_PHOTOS);
@@ -911,7 +1013,7 @@ static void update_dots(void)
     for (int i = 0; i < n; i++) {
         int sheet;
         ui_page_t p = page_at(i, &sheet);
-        int level = p == PAGE_STATS ? stats : p == PAGE_CONTAINERS && !sheet ? boxes : LVL_OK;  // trouble is on the first sheet
+        int level = p == PAGE_STATS ? stats : p == PAGE_CONTAINERS && !sheet ? boxes : p == PAGE_TODOS ? todos : LVL_OK;  // trouble is on the first sheet
         lv_obj_t *d = box(s_dots, 0, 0, i == here ? 44 : 14, 14, level && i != here ? level_color(level) : i == here ? C_TEXT : C_LINE);
         lv_obj_set_style_radius(d, 7, 0);
     }
@@ -1003,12 +1105,15 @@ static void refresh(void)
     set_hidden(s_boxp, s_page != PAGE_BOX);
     set_hidden(s_sky, s_page != PAGE_WEATHER);
     set_hidden(s_frame, s_page != PAGE_PHOTOS);
+    set_hidden(s_todos_page, s_page != PAGE_TODOS);
     set_hidden(s_band, s_page == PAGE_PHOTOS);
     set_hidden(s_list, !is_list());
     if (s_page == PAGE_CONTAINERS) update_grid();
     if (s_page == PAGE_USAGE) update_usage();
+    if (s_page == PAGE_TODOS) build_todos();
     if (is_list()) build_list();
     s_photos_wanted = s_page == PAGE_PHOTOS;
+    s_todos_wanted = s_page == PAGE_TODOS;
     s_usage_wanted = s_page == PAGE_USAGE || s_page == PAGE_BOX;
     update_dots();
     update_band();
@@ -1022,6 +1127,7 @@ void ui_show_page(ui_page_t page)
     s_page = page;
     if (page == PAGE_PHOTOS || page == first_page()) s_home = page;
     lv_obj_scroll_to_y(s_list, 0, LV_ANIM_OFF);
+    lv_obj_scroll_to_y(s_todo_list, 0, LV_ANIM_OFF);
     refresh();
 }
 
@@ -1121,6 +1227,15 @@ void ui_init(void)
     lv_obj_set_style_bg_opa(s_list, LV_OPA_COVER, LV_PART_SCROLLBAR);
     lv_obj_set_style_width(s_list, 6, LV_PART_SCROLLBAR);
 
+    s_todos_page = layer();
+    s_todo_list = box(s_todos_page, MARGIN, BAND_H + 6, 760, 430 - BAND_H, C_BG);
+    lv_obj_add_flag(s_todo_list, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_scroll_dir(s_todo_list, LV_DIR_VER);
+    lv_obj_set_style_pad_bottom(s_todo_list, 16, 0);
+    lv_obj_set_style_bg_color(s_todo_list, C_LINE, LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_opa(s_todo_list, LV_OPA_COVER, LV_PART_SCROLLBAR);
+    lv_obj_set_style_width(s_todo_list, 6, LV_PART_SCROLLBAR);
+
     s_dots = box(s_main, 250, 446, 300, 34, C_BG);
     lv_obj_add_flag(s_dots, LV_OBJ_FLAG_HIDDEN);
     tap(s_dots, on_dots);
@@ -1162,12 +1277,12 @@ void ui_init(void)
 
 void ui_set_order(const char *order)
 {
-    static const char KEYS[] = "scuwp";
-    static const ui_page_t all[N_PAGES] = {PAGE_STATS, PAGE_CONTAINERS, PAGE_USAGE, PAGE_WEATHER, PAGE_PHOTOS};
+    static const char KEYS[] = "scutwp";
+    static const ui_page_t all[N_PAGES] = {PAGE_STATS, PAGE_CONTAINERS, PAGE_USAGE, PAGE_TODOS, PAGE_WEATHER, PAGE_PHOTOS};
     int n = 0;
     bool stats = false;
     for (const char *p = order ? order : ""; *p; p += strcspn(p, ", "), p += strspn(p, ", ")) {
-        const char *k = strchr(KEYS, *p | 32);  // stats, containers, usage, weather, photos
+        const char *k = strchr(KEYS, *p | 32);  // stats, containers, usage, todos, weather, photos
         if (!k || !*k) continue;
         ui_page_t page = all[k - KEYS];
         bool twice = false;
@@ -1239,6 +1354,40 @@ void ui_set_weather(const char *place, const weather_t *w, const char *problem)
     if (w) s_weather = *w;
     build_weather();
     if (s_have_model) update_dots(), update_band();
+}
+
+void ui_set_todos(const todo_t *list, int n, const char *problem)
+{
+    s_have_todos = true;
+    s_n_todos = n > MAX_TODOS ? MAX_TODOS : n < 0 ? 0 : n;
+    if (list && s_n_todos) memcpy(s_todos, list, s_n_todos * sizeof *list);
+    else s_n_todos = 0;
+    snprintf(s_todo_note, sizeof s_todo_note, "%s", problem ? problem : "");
+    if (*s_todo_busy) {
+        bool still = false;
+        for (int i = 0; i < s_n_todos; i++) still = still || !strcmp(s_todos[i].id, s_todo_busy);
+        if (!still) s_todo_busy[0] = 0;
+    }
+    if (s_page == PAGE_TODOS) refresh();
+    else if (s_have_model) update_dots(), update_band();
+}
+
+bool ui_todos_wanted(void) { return s_todos_wanted; }
+void ui_on_todo(ui_todo_t cb) { s_todo_cb = cb; }
+
+void ui_todo_done(const char *problem)
+{
+    if (problem) snprintf(s_todo_note, sizeof s_todo_note, "%s", problem);
+    else if (*s_todo_busy) {
+        int n = 0;
+        for (int i = 0; i < s_n_todos; i++)
+            if (strcmp(s_todos[i].id, s_todo_busy)) s_todos[n++] = s_todos[i];
+        s_n_todos = n;
+        s_todo_note[0] = 0;
+    }
+    s_todo_busy[0] = 0;
+    if (s_page == PAGE_TODOS) refresh();
+    else if (s_have_model) update_dots(), update_band();
 }
 
 void ui_set_photo(const uint16_t *px, const char *problem)

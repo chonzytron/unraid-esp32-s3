@@ -4,7 +4,7 @@
   python3 <(curl -fsSL https://raw.githubusercontent.com/chonzytron/unraid-esp32-s3/main/flash.py)
 
 Run the same command to update. Saved settings are kept.
-  --options    also change the API key, the weather, the picture frame or the page order, and keep the rest
+  --options    also change the API key, the weather, the picture frame, Joplin or the page order, and keep the rest
   --town TOWN  also set the town for the weather, without asking
   --setup      only change the settings, all of them
   --pixel-clock N  only change the panel timing, 10 to 20 MHz, for a blank or shifted picture (16 is normal)
@@ -337,7 +337,7 @@ def ask_settings(town):
         if yes("Use these anyway?", False):
             break
         server, key = (None, key) if again == "server" else (server, None)
-    say("\nTwo optional pages. Press Enter to skip either.")
+    say("\nOptional pages. Press Enter to skip any of them.")
     return {"ssid": ssid, "pass": password, "server": server, "key": key, "tz": time_zone(), **ask_extras(town)}
 
 
@@ -364,6 +364,52 @@ def immich_problem(server, key, album):
     if album and album.lower() not in [n.lower() for n in names]:
         return "Immich has no album with that name.", "album"
     return (None, None) if found else ("Immich found no photos to show.", "album")
+
+
+def joplin_problem(server, user, key):
+    """Tries what the to-do page will do. Returns what is wrong, and which setting to ask for again."""
+    base = server if server.startswith("https://") else "http://" + server
+
+    def ask(path, body=None, headers=None):
+        r = urllib.request.Request(base + path, json.dumps(body).encode() if body else None, headers or {})
+        with urllib.request.build_opener(NoRedirect).open(r, timeout=8) as f:
+            return f.read()
+
+    try:
+        ping = ask("/ping").decode(errors="replace")
+    except (OSError, ValueError, urllib.error.HTTPError):
+        ping = ""
+    if "JoplinClipperServer" in ping:
+        if user:
+            return "That address is Joplin's Data API, which uses a token and no email.", "user"
+        try:
+            found = json.loads(ask("/search?query=" + urllib.parse.quote("type:todo iscompleted:0") + "&fields=id,title&limit=1&token=" + urllib.parse.quote(key)))
+        except urllib.error.HTTPError as e:
+            return ("Joplin refused that token." if e.code in (401, 403) else f"No Joplin Data API at that address (it answered {e.code})."), "key" if e.code in (401, 403) else "server"
+        except (OSError, ValueError) as e:
+            return f"Couldn't reach Joplin there: {getattr(e, 'reason', e)}", "server"
+        return (None, None) if isinstance(found, dict) else ("Joplin didn't answer as expected.", "server")
+    try:
+        ping = json.loads(ask("/api/ping"))
+    except urllib.error.HTTPError as e:
+        return f"No Joplin at that address (it answered {e.code}).", "server"
+    except (OSError, ValueError) as e:
+        return f"Couldn't reach Joplin there: {getattr(e, 'reason', e)}", "server"
+    if not isinstance(ping, dict) or ping.get("status") != "ok":
+        return "That address isn't Joplin Server or Joplin's Data API.", "server"
+    if not user:
+        return "Joplin Server needs the account email.", "user"
+    try:
+        session = json.loads(ask("/api/sessions", {"email": user, "password": key}, {"Content-Type": "application/json"}))
+        token = session.get("id")
+        if not token:
+            return "Joplin refused that email or password.", "key"
+        kids = json.loads(ask("/api/items/root:/:/children?limit=1", headers={"X-API-AUTH": token}))
+    except urllib.error.HTTPError as e:
+        return ("Joplin refused that email or password." if e.code in (401, 403) else f"Joplin answered {e.code}."), "key" if e.code in (401, 403) else "server"
+    except (OSError, ValueError, AttributeError) as e:
+        return f"Couldn't read Joplin there: {getattr(e, 'reason', e)}", "server"
+    return (None, None) if isinstance(kids, dict) else ("Joplin didn't answer as expected.", "server")
 
 
 def ask_extras(town=None):
@@ -397,19 +443,48 @@ def ask_extras(town=None):
                 break
             server, key, album = (None if again == "server" else server), (None if again == "key" else key), (None if again == "album" else album)
         s.update(immich=server, ikey=key, album=album)
+    server = input("Joplin's address for the to-do list, such as 192.168.1.10:22300: ").strip()
+    if server == "-":
+        s["joplin"] = ""
+    elif server:
+        server, user, key = clean_server(server, 22300), None, None
+        while True:
+            if not server:
+                server = clean_server(input("Joplin's address: "), 22300)
+                continue
+            if user is None:
+                user = input("Joplin email, or Enter if this is the Data API: ").strip()
+                continue
+            if not key:
+                if user:
+                    key = getpass.getpass("Joplin password (hidden): ").strip()
+                else:
+                    say("\nIn Joplin, open Tools > Options > Web Clipper, turn the service on, and copy the token.\n")
+                    key = getpass.getpass("Paste that token (hidden): ").strip()
+                continue
+            say("Checking them with Joplin...")
+            wrong, again = joplin_problem(server, user, key)
+            if not wrong:
+                say("Joplin accepted them.")
+                break
+            say(wrong)
+            if yes("Use these anyway?", False):
+                break
+            server, user, key = (None if again == "server" else server), (None if again == "user" else user), (None if again == "key" else key)
+        s.update(joplin=server, juser=user, jkey=key)
     return s
 
 
 def ask_order():
     """The order of the pages. Returns nothing when it stays as it is."""
-    say("\nThe pages are stats, containers, usage, weather and photos. The first one you list comes up when the screen starts.")
+    say("\nThe pages are stats, containers, usage, todos, weather and photos. The first one you list comes up when the screen starts.")
     say("Pages you leave out are hidden, except stats. Type - for the usual order.")
     while True:
         order = input("Page order, such as photos, weather, stats: ").strip().lower()
         if order in ("", "-"):
             return {"pages": ""} if order else {}
         names = re.split(r"[,\s]+", order.strip(", "))
-        odd = [n for n in names if n not in ("stats", "containers", "usage", "weather", "photos")]
+        odd = [n for n in names if n not in ("stats", "containers", "usage", "todos", "weather", "photos")]
         if not odd:
             return {"pages": ", ".join(dict.fromkeys(names))}
         say(f"There's no page called {odd[0]}.")
@@ -493,7 +568,7 @@ def report(board, seconds):
 def main():
     p = argparse.ArgumentParser(description="Flashes and sets up the Unraid dashboard screen.")
     p.add_argument("--setup", action="store_true", help="only change the settings")
-    p.add_argument("--options", "--key", action="store_true", help="also change the API key, the weather, the picture frame or the page order, and keep the rest")
+    p.add_argument("--options", "--key", action="store_true", help="also change the API key, the weather, the picture frame, Joplin or the page order, and keep the rest")
     p.add_argument("--town", metavar="TOWN", help="also set the town for the weather, such as \"Sydney, New South Wales\"")
     p.add_argument("--pixel-clock", type=int, choices=range(10, 21), metavar="N", help="only change the panel timing, 10 to 20 MHz")
     p.add_argument("--port", help="serial port to use")

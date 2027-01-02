@@ -24,6 +24,9 @@ void settings_load(settings_t *s)
     get_str(h, "immich", s->immich, sizeof s->immich);
     get_str(h, "ikey", s->immich_key, sizeof s->immich_key);
     get_str(h, "album", s->album, sizeof s->album);
+    get_str(h, "joplin", s->joplin, sizeof s->joplin);
+    get_str(h, "juser", s->joplin_user, sizeof s->joplin_user);
+    get_str(h, "jkey", s->joplin_key, sizeof s->joplin_key);
     get_str(h, "pages", s->pages, sizeof s->pages);
     nvs_get_u8(h, "day", &s->day);
     nvs_get_u8(h, "night", &s->night);
@@ -48,6 +51,9 @@ void settings_save(const settings_t *s)
     ESP_ERROR_CHECK(nvs_set_str(h, "immich", s->immich));
     ESP_ERROR_CHECK(nvs_set_str(h, "ikey", s->immich_key));
     ESP_ERROR_CHECK(nvs_set_str(h, "album", s->album));
+    ESP_ERROR_CHECK(nvs_set_str(h, "joplin", s->joplin));
+    ESP_ERROR_CHECK(nvs_set_str(h, "juser", s->joplin_user));
+    ESP_ERROR_CHECK(nvs_set_str(h, "jkey", s->joplin_key));
     ESP_ERROR_CHECK(nvs_set_str(h, "pages", s->pages));
     ESP_ERROR_CHECK(nvs_set_u8(h, "day", s->day));
     ESP_ERROR_CHECK(nvs_set_u8(h, "night", s->night));
