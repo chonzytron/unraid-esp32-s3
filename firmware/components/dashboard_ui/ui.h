@@ -8,13 +8,14 @@ typedef enum {
     LINK_STARTING, LINK_OK, LINK_NO_WIFI,
     LINK_NO_SERVER, LINK_KEY_REFUSED, LINK_DENIED, LINK_NOT_API, LINK_HTTPS,  // all shown in red
 } ui_link_t;
-typedef enum { PAGE_STATS, PAGE_CONTAINERS, PAGE_USAGE, PAGE_WEATHER, PAGE_PHOTOS, PAGE_TODOS, PAGE_DRIVES, PAGE_ALERTS, PAGE_BOX } ui_page_t;
+typedef enum { PAGE_STATS, PAGE_CONTAINERS, PAGE_USAGE, PAGE_WEATHER, PAGE_PHOTOS, PAGE_TODOS, PAGE_CALENDAR, PAGE_DRIVES, PAGE_ALERTS, PAGE_BOX } ui_page_t;
 typedef void (*ui_control_t)(const char *id, act_t act);
 typedef void (*ui_todo_t)(const char *id);
 
 void ui_init(void);
 // The order to swipe through, such as "photos, weather, stats". Only the first letters count. Pages left out are
-// hidden, except stats, which goes last. NULL or empty: stats, containers, usage, todos, weather, photos. Call before ui_set_model().
+// hidden, except stats, which goes last. NULL or empty: stats, containers, usage, todos, calendar, weather, photos. Call before ui_set_model().
+// Full names are matched first, so calendar is not taken for containers.
 void ui_set_order(const char *order);
 void ui_set_model(const model_t *m);                   // copies *m
 void ui_set_link(ui_link_t link, const char *server, const char *why);  // what to show when it can't be reached

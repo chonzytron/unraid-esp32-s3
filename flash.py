@@ -477,14 +477,14 @@ def ask_extras(town=None):
 
 def ask_order():
     """The order of the pages. Returns nothing when it stays as it is."""
-    say("\nThe pages are stats, containers, usage, todos, weather and photos. The first one you list comes up when the screen starts.")
+    say("\nThe pages are stats, containers, usage, todos, calendar, weather and photos. The first one you list comes up when the screen starts.")
     say("Pages you leave out are hidden, except stats. Type - for the usual order.")
     while True:
         order = input("Page order, such as photos, weather, stats: ").strip().lower()
         if order in ("", "-"):
             return {"pages": ""} if order else {}
         names = re.split(r"[,\s]+", order.strip(", "))
-        odd = [n for n in names if n not in ("stats", "containers", "usage", "todos", "weather", "photos")]
+        odd = [n for n in names if n not in ("stats", "containers", "usage", "todos", "calendar", "weather", "photos")]
         if not odd:
             return {"pages": ", ".join(dict.fromkeys(names))}
         say(f"There's no page called {odd[0]}.")

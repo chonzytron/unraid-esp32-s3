@@ -24,18 +24,24 @@ static bool s_joined;
 static const char PAGE_HEAD[] =
     "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
     "<title>Dashboard setup</title><style>"
-    "body{font:17px system-ui,sans-serif;margin:0 auto;max-width:26rem;padding:1.5rem 1.25rem 3rem;color:#182126;background:#fff}"
-    "h1{font-size:1.5rem;margin:0 0 1.25rem}label{display:block;margin:1.1rem 0 .3rem;font-weight:600}"
-    "input{font:inherit;box-sizing:border-box;width:100%;padding:.65rem .7rem;border:1px solid #8a999f;border-radius:6px}"
-    "small{color:#52646c;display:block;margin-top:.3rem}.r{display:flex;gap:1rem}.r>div{flex:1}"
-    "button{font:inherit;font-weight:600;width:100%;margin-top:1.75rem;padding:.8rem;border:0;border-radius:6px;background:#25597d;color:#fff}"
-    "summary{margin-top:1.4rem;cursor:pointer}</style>"
-    "<h1>Dashboard setup</h1><form method=post action=/save>"
-    "<label for=s>Wi-Fi name</label><input id=s name=ssid list=n maxlength=32 required autocapitalize=none autocorrect=off value=\"";
+    "body{font:17px system-ui,sans-serif;margin:0 auto;max-width:28rem;padding:1.2rem 1.1rem 6.5rem;color:#182126;background:#f4f7f8}"
+    "h1{font-size:1.45rem;margin:0 0 .35rem}h2{font-size:1.05rem;margin:0 0 .7rem}"
+    "p,small,.hint{color:#52646c}label{display:block;margin:.95rem 0 .28rem;font-weight:600}"
+    "input,select{font:inherit;box-sizing:border-box;width:100%;padding:.65rem .7rem;border:1px solid #8a999f;border-radius:6px;background:#fff}"
+    "input.bad{border-color:#c42b34;background:#fff6f6}small,.hint{display:block;margin-top:.28rem}"
+    ".need{color:#9b2c32;font-weight:600}.err{color:#9b2c32;display:none;margin-top:.28rem}.err.on{display:block}"
+    ".card{background:#fff;border:1px solid #d5dee2;border-radius:10px;padding:.9rem 1rem 1rem;margin:0 0 .9rem}"
+    ".r{display:flex;gap:.8rem}.r>div{flex:1}.tog{display:flex;gap:.55rem;align-items:center;margin:.4rem 0 0;font-weight:600}"
+    ".tog input,.pg input{width:auto;flex:none}.tog{margin:.2rem 0 .9rem}.pg{display:flex;gap:.45rem;align-items:center;padding:.45rem 0;border-top:1px solid #e6ecee}"
+    ".pg:first-child{border-top:0}.pg b{flex:1;white-space:nowrap}.pg button,.see{width:auto;flex:none;margin:0;padding:.35rem .55rem;background:#e7eef2;color:#182126}"
+    ".save{position:fixed;left:0;right:0;bottom:0;padding:.7rem 1.1rem 1rem;background:#f4f7f8e8}"
+    ".save button,button.go{font:inherit;font-weight:600;width:100%;margin:0;padding:.8rem;border:0;border-radius:6px;background:#25597d;color:#fff}"
+    ".banner{background:#fff4d6;border:1px solid #e0b84d;border-radius:8px;padding:.7rem .8rem;margin:0 0 .9rem}"
+    ".banner.bad{background:#fdecee;border-color:#e3a0a4}summary{margin-top:.4rem;cursor:pointer}</style>"
+    "<h1>Dashboard setup</h1><p class=hint>Required fields are marked. Optional pages stay off until you fill them in.</p>"
+    "<form id=f method=post action=/save novalidate>";
 
-// Works out the phone's time zone, daylight saving included, in the form the board's clock takes.
-// Perth gives <+08>-8 and Sydney gives <+10>-10<+11>-11,M10.1.0/2:00,M4.1.0/3:00
-static const char TZ_SCRIPT[] =
+static const char PAGE_SCRIPT[] =
     "<script>(function(){"
     "function p(n){return(n<10?'0':'')+n}"
     "function z(o){var a=Math.abs(o),h=a/60|0,m=a%60;return'<'+(o>0?'-':'+')+p(h)+(m?p(m):'')+'>'+(o<0?'-':'')+h+(m?':'+p(m):'')}"
@@ -45,7 +51,25 @@ static const char TZ_SCRIPT[] =
     "for(t=Date.UTC(y,0,1);t<Date.UTC(y+1,0,1);t+=18e5){n=new Date(t).getTimezoneOffset();if(n!=o)c.push([t,o,n]);o=n}"
     "var v=z(new Date().getTimezoneOffset());"
     "if(c.length==2){var s=c[0][2]<c[0][1]?c[0]:c[1],e=s==c[0]?c[1]:c[0];v=z(s[1])+z(s[2])+r(s[0],s[1])+r(e[0],e[1])}"
-    "document.getElementById('z').value=v})()</script>";
+    "document.getElementById('z').value=v;"
+    "window.mv=function(b,d){var row=b.parentNode,list=row.parentNode;if(d<0&&row.previousElementSibling)list.insertBefore(row,row.previousElementSibling);"
+    "if(d>0&&row.nextElementSibling)list.insertBefore(row.nextElementSibling,row)};"
+    "window.see=function(on){document.querySelectorAll('input.sec').forEach(function(i){i.type=on?'text':'password'})};"
+    "function mark(id,bad,msg){var el=document.getElementById(id),er=document.getElementById('m'+id);if(!el)return !bad;"
+    "el.classList.toggle('bad',bad);if(er){er.textContent=msg;er.classList.toggle('on',bad)}return !bad}"
+    "function empty(id){var el=document.getElementById(id);return !el.value.trim()&&!el.dataset.saved}"
+    "document.getElementById('f').onsubmit=function(){"
+    "var a=[],ok=true;document.querySelectorAll('#pages .pg').forEach(function(row){if(row.querySelector('input').checked)a.push(row.dataset.id)});"
+    "document.getElementById('o').value=a.join(', ');"
+    "ok=mark('s',empty('s'),'Enter the Wi-Fi name')&&ok;"
+    "ok=mark('v',empty('v'),'Enter the Unraid address')&&ok;"
+    "ok=mark('a',empty('a'),'Enter the Unraid API key')&&ok;"
+    "var im=document.getElementById('m').value.trim(),jo=document.getElementById('q').value.trim();"
+    "ok=mark('j',im&&empty('j'),'Enter the Immich API key, or clear the Immich address')&&ok;"
+    "ok=mark('y',jo&&empty('y'),'Enter the Joplin password or token, or clear the Joplin address')&&ok;"
+    "if(!ok){var bad=document.querySelector('input.bad');if(bad)bad.scrollIntoView({block:'center'});return false}"
+    "};"
+    "})()</script>";
 
 static void put_escaped(httpd_req_t *r, const char *s)
 {
@@ -57,77 +81,156 @@ static void put_escaped(httpd_req_t *r, const char *s)
     }
 }
 
-static esp_err_t on_page(httpd_req_t *r)
+static void put_pages(httpd_req_t *r)
 {
-    char b[1400];
-    // Phones probe their own addresses to look for a sign-in page: send them here.
-    if (strcmp(r->uri, "/")) {
-        httpd_resp_set_status(r, "302 Found");
-        httpd_resp_set_hdr(r, "Location", "http://192.168.4.1/");
-        return httpd_resp_send(r, NULL, 0);
+    static const char *id[] = {"stats", "containers", "usage", "todos", "calendar", "weather", "photos"};
+    static const char *name[] = {"Stats", "Containers", "Usage", "To-dos", "Calendar", "Weather", "Photos"};
+    int order[7], n = 0;
+    bool on[7] = {0};
+    const char *p = s_cur.pages;
+    if (!*p) {
+        for (int i = 0; i < 7; i++) order[n++] = i, on[i] = true;
+    } else {
+        for (; *p; p += strcspn(p, ", "), p += strspn(p, ", ")) {
+            char word[16];
+            int len = (int)strcspn(p, ", "), i, at = -1;
+            if (len <= 0 || len >= (int)sizeof word) continue;
+            for (i = 0; i < len; i++) word[i] = (char)(p[i] | 32);
+            word[len] = 0;
+            for (i = 0; i < 7; i++)
+                if (!strcmp(word, id[i]) || (len == 1 && word[0] == id[i][0] && strcmp(id[i], "calendar"))) at = i;
+            if (at >= 0 && !on[at]) order[n++] = at, on[at] = true;
+        }
+        on[0] = true;
+        {
+            bool have = false;
+            for (int i = 0; i < n; i++) have = have || order[i] == 0;
+            if (!have) order[n++] = 0;
+        }
+        for (int i = 1; i < 7; i++)
+            if (!on[i]) order[n++] = i;
     }
+    httpd_resp_sendstr_chunk(r, "<div id=pages>");
+    for (int i = 0; i < n; i++) {
+        char row[280];
+        int at = order[i];
+        snprintf(row, sizeof row,
+                 "<div class=pg data-id=%s><input type=checkbox %s %s aria-label=\"Show %s\"><b>%s</b>"
+                 "<button type=button onclick=\"mv(this,-1)\">Up</button>"
+                 "<button type=button onclick=\"mv(this,1)\">Down</button></div>",
+                 id[at], on[at] || !at ? "checked" : "", at ? "" : "disabled", name[at], name[at]);
+        httpd_resp_sendstr_chunk(r, row);
+    }
+    httpd_resp_sendstr_chunk(r, "</div><input type=hidden id=o name=pages value=\"");
+    put_escaped(r, s_cur.pages);
+    httpd_resp_sendstr_chunk(r, "\"><small>The first ticked page comes up when the screen starts. Stats always stays on. "
+                                "Weather, photos and to-dos still need their settings below. Calendar needs none.</small>");
+}
+
+static esp_err_t send_setup(httpd_req_t *r, const char *error)
+{
+    char b[900];
     httpd_resp_set_type(r, "text/html");
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
     httpd_resp_sendstr_chunk(r, PAGE_HEAD);
+    if (error) {
+        httpd_resp_sendstr_chunk(r, "<div class=\"banner bad\">");
+        put_escaped(r, error);
+        httpd_resp_sendstr_chunk(r, "</div>");
+    } else if (!*s_cur.ssid || !*s_cur.server || !*s_cur.key) {
+        httpd_resp_sendstr_chunk(r, "<div class=banner>Fill the required fields, then Save. The screen restarts after that.</div>");
+    }
+    httpd_resp_sendstr_chunk(r, "<label class=tog><input type=checkbox onchange=\"see(this.checked)\"> Show passwords and API keys</label>"
+                                "<div class=card><h2>Wi-Fi</h2><label for=s>Wi-Fi name <span class=need>Required</span></label>"
+                                "<input id=s name=ssid list=n maxlength=32 required autocapitalize=none autocorrect=off value=\"");
     put_escaped(r, s_cur.ssid);
-    httpd_resp_sendstr_chunk(r, "\"><datalist id=n>");
+    httpd_resp_sendstr_chunk(r, "\"><small class=err id=ms></small><datalist id=n>");
     for (int i = 0; i < s_n_found; i++) {
         httpd_resp_sendstr_chunk(r, "<option value=\"");
         put_escaped(r, (const char *)s_found[i].ssid);
         httpd_resp_sendstr_chunk(r, "\">");
     }
     httpd_resp_sendstr_chunk(r, "</datalist><small>2.4 GHz only. The board can't see 5 GHz networks.</small>"
-                                "<label for=p>Wi-Fi password</label><input id=p name=pass type=password maxlength=64 autocomplete=off>");
+                                "<label for=p>Wi-Fi password</label><input class=sec id=p name=pass type=password maxlength=64 autocomplete=off");
+    if (*s_cur.password) httpd_resp_sendstr_chunk(r, " data-saved=1");
+    httpd_resp_sendstr_chunk(r, ">");
     if (*s_cur.password) httpd_resp_sendstr_chunk(r, "<small>Leave empty to keep the saved one.</small>");
-    httpd_resp_sendstr_chunk(r, "<label for=v>Server address</label><input id=v name=server maxlength=111 required "
-                                "autocapitalize=none autocorrect=off placeholder=192.168.1.10 value=\"");
+
+    httpd_resp_sendstr_chunk(r, "</div><div class=card><h2>Unraid</h2><label for=v>Server address <span class=need>Required</span></label>"
+                                "<input id=v name=server maxlength=111 required autocapitalize=none autocorrect=off placeholder=192.168.1.10 value=\"");
     put_escaped(r, s_cur.server);
-    httpd_resp_sendstr_chunk(r, "\"><small>The address you open Unraid at. Start it with https:// if yours needs that.</small>"
-                                "<label for=a>Unraid API key</label><input id=a name=key type=password maxlength=128 autocomplete=off>");
+    httpd_resp_sendstr_chunk(r, "\"><small class=err id=mv></small><small>The address you open Unraid at. Start it with https:// if yours needs that.</small>"
+                                "<label for=a>API key <span class=need>Required</span></label>"
+                                "<input class=sec id=a name=key type=password maxlength=128 autocomplete=off");
+    if (*s_cur.key) httpd_resp_sendstr_chunk(r, " data-saved=1");
+    httpd_resp_sendstr_chunk(r, "><small class=err id=ma></small>");
     httpd_resp_sendstr_chunk(r, *s_cur.key ? "<small>Leave empty to keep the saved one.</small>"
                                            : "<small>The README has the one command that makes it.</small>");
     httpd_resp_sendstr_chunk(r, "<label for=i>Never flag</label><input id=i name=ignore maxlength=159 autocapitalize=none autocorrect=off "
                                 "placeholder=\"disk3, old-container\" value=\"");
     put_escaped(r, s_cur.ignore);
-    httpd_resp_sendstr_chunk(r, "\"><small>Optional. Drives and containers to ignore, with commas between.</small>"
-                                "<label for=w>Town for the weather</label><input id=w name=town maxlength=47 autocorrect=off placeholder=Sydney value=\"");
+    httpd_resp_sendstr_chunk(r, "\"><small>Optional. Drives and containers to ignore, with commas between.</small></div>");
+
+    httpd_resp_sendstr_chunk(r, "<div class=card><h2>Pages</h2><p class=hint>Tick the pages you want, and use Up and Down to set the swipe order.</p>");
+    put_pages(r);
+    httpd_resp_sendstr_chunk(r, "</div><div class=card><h2>Weather</h2><label for=w>Town</label>"
+                                "<input id=w name=town maxlength=47 autocorrect=off placeholder=Sydney value=\"");
     put_escaped(r, s_cur.town);
-    httpd_resp_sendstr_chunk(r, "\"><small>Optional. Add the country if the wrong one shows up, such as Perth, Australia.</small>"
-                                "<label for=m>Immich address, for the picture frame</label><input id=m name=immich maxlength=111 "
-                                "autocapitalize=none autocorrect=off placeholder=192.168.1.10:2283 value=\"");
+    httpd_resp_sendstr_chunk(r, "\"><small>Optional. Add the country if the wrong one shows up, such as Perth, Australia.</small></div>");
+
+    httpd_resp_sendstr_chunk(r, "<div class=card><h2>Picture frame</h2><label for=m>Immich address</label>"
+                                "<input id=m name=immich maxlength=111 autocapitalize=none autocorrect=off placeholder=192.168.1.10:2283 value=\"");
     put_escaped(r, s_cur.immich);
-    httpd_resp_sendstr_chunk(r, "\"><small>Optional. The README says how to make its key.</small>"
-                                "<label for=j>Immich API key</label><input id=j name=ikey type=password maxlength=128 autocomplete=off>");
+    httpd_resp_sendstr_chunk(r, "\"><small>Optional. In Immich, make a key with only asset.read, asset.view and album.read.</small>"
+                                "<label for=j>Immich API key</label><input class=sec id=j name=ikey type=password maxlength=128 autocomplete=off");
+    if (*s_cur.immich_key) httpd_resp_sendstr_chunk(r, " data-saved=1");
+    httpd_resp_sendstr_chunk(r, "><small class=err id=mj></small>");
     if (*s_cur.immich_key) httpd_resp_sendstr_chunk(r, "<small>Leave empty to keep the saved one.</small>");
     httpd_resp_sendstr_chunk(r, "<label for=l>Immich album</label><input id=l name=album maxlength=63 autocorrect=off value=\"");
     put_escaped(r, s_cur.album);
-    httpd_resp_sendstr_chunk(r, "\"><small>Optional. Empty shows photos from everywhere.</small>"
-                                "<label for=q>Joplin address, for the to-do list</label><input id=q name=joplin maxlength=111 "
-                                "autocapitalize=none autocorrect=off placeholder=192.168.1.10:22300 value=\"");
+    httpd_resp_sendstr_chunk(r, "\"><small>Optional. Empty shows photos from everywhere.</small></div>");
+
+    httpd_resp_sendstr_chunk(r, "<div class=card><h2>To-dos</h2><label for=q>Joplin address</label>"
+                                "<input id=q name=joplin maxlength=111 autocapitalize=none autocorrect=off placeholder=192.168.1.10:22300 value=\"");
     put_escaped(r, s_cur.joplin);
-    httpd_resp_sendstr_chunk(r, "\"><small>Optional. Joplin Server, or Joplin's Data API. The README says which.</small>"
+    httpd_resp_sendstr_chunk(r, "\"><small>Optional. Joplin Server is usually port 22300. The Data API is usually port 41184.</small>"
                                 "<label for=e>Joplin email</label><input id=e name=juser maxlength=79 autocapitalize=none autocorrect=off value=\"");
     put_escaped(r, s_cur.joplin_user);
-    httpd_resp_sendstr_chunk(r, "\"><small>Only for Joplin Server. Leave empty for the Data API.</small>"
-                                "<label for=y>Joplin password or token</label><input id=y name=jkey type=password maxlength=128 autocomplete=off>");
+    httpd_resp_sendstr_chunk(r, "\"><small>Only for Joplin Server. Leave empty for the Data API. Server notes must not be encrypted.</small>"
+                                "<label for=y>Joplin password or token</label>"
+                                "<input class=sec id=y name=jkey type=password maxlength=128 autocomplete=off");
+    if (*s_cur.joplin_key) httpd_resp_sendstr_chunk(r, " data-saved=1");
+    httpd_resp_sendstr_chunk(r, "><small class=err id=my></small>");
     if (*s_cur.joplin_key) httpd_resp_sendstr_chunk(r, "<small>Leave empty to keep the saved one.</small>");
-    httpd_resp_sendstr_chunk(r, "<label for=o>Page order</label><input id=o name=pages maxlength=63 autocapitalize=none autocorrect=off "
-                                "placeholder=\"stats, containers, usage, todos, weather, photos\" value=\"");
-    put_escaped(r, s_cur.pages);
+    httpd_resp_sendstr_chunk(r, "<small>For the Data API, open Tools &gt; Options &gt; Web Clipper in Joplin, turn the service on, and paste the token. "
+                                "That port has to be reachable from this screen.</small></div>");
+
     snprintf(b, sizeof b,
-             "\"><small>Optional. The first one comes up when the screen starts. Pages you leave out are hidden, except stats.</small>"
-             "<div class=r><div><label for=d>Day brightness %%</label><input id=d name=day type=number min=5 max=100 value=%d></div>"
-             "<div><label for=g>Night brightness %%</label><input id=g name=night type=number min=0 max=100 value=%d></div></div>"
+             "<div class=card><h2>Screen</h2>"
+             "<div class=r><div><label for=d>Day</label><input id=d name=day type=number min=5 max=100 value=%d></div>"
+             "<div><label for=g>Night</label><input id=g name=night type=number min=0 max=100 value=%d></div></div>"
+             "<small>Brightness, from 5 to 100 by day. Night can be 0.</small>"
              "<div class=r><div><label for=f>Night starts</label><input id=f name=from type=time value=%02d:%02d></div>"
              "<div><label for=t>Night ends</label><input id=t name=to type=time value=%02d:%02d></div></div>"
              "<small>Night brightness 0 turns the screen off. A touch wakes it for 30 seconds.</small>"
              "<details><summary>Picture shifted or flickering?</summary><label for=k>Pixel clock, MHz</label>"
-             "<input id=k name=pclk type=number min=10 max=20 value=%d><small>16 is normal. Try 14 or 15.</small></details>"
-             "<input type=hidden name=tz id=z><button>Save</button></form>",
+             "<input id=k name=pclk type=number min=10 max=20 value=%d><small>16 is normal. Try 14 or 15.</small></details></div>"
+             "<input type=hidden name=tz id=z><div class=save><button class=go>Save</button></div></form>",
              s_cur.day, s_cur.night, s_cur.night_from / 60, s_cur.night_from % 60, s_cur.night_to / 60, s_cur.night_to % 60, s_cur.pclk_mhz);
     httpd_resp_sendstr_chunk(r, b);
-    httpd_resp_sendstr_chunk(r, TZ_SCRIPT);
+    httpd_resp_sendstr_chunk(r, PAGE_SCRIPT);
     return httpd_resp_sendstr_chunk(r, NULL);
+}
+
+static esp_err_t on_page(httpd_req_t *r)
+{
+    // Phones probe their own addresses to look for a sign-in page: send them here.
+    if (strcmp(r->uri, "/")) {
+        httpd_resp_set_status(r, "302 Found");
+        httpd_resp_set_hdr(r, "Location", "http://192.168.4.1/");
+        return httpd_resp_send(r, NULL, 0);
+    }
+    return send_setup(r, NULL);
 }
 
 // Finds "key=" in a form body and decodes its value.
@@ -224,6 +327,8 @@ const char *portal_apply(const char *form)
     n.night_to = clock_minutes(form, "to", n.night_to);
     n.pclk_mhz = number(form, "pclk", 10, 20, n.pclk_mhz);
     if (!*n.ssid || !*n.key || !*n.server) return "Wi-Fi name, server address and API key are all needed";
+    if (*n.immich && !*n.immich_key) return "Immich needs its API key, or clear the Immich address";
+    if (*n.joplin && !*n.joplin_key) return "Joplin needs its password or token, or clear the Joplin address";
     settings_save(&n);
     xTaskCreate(restart_later, "restart", 2048, NULL, 5, NULL);
     return NULL;
@@ -242,7 +347,10 @@ static esp_err_t on_save(httpd_req_t *r)
     }
     body[got] = 0;
     const char *wrong = portal_apply(body);
-    if (wrong) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, wrong);
+    if (wrong) {
+        httpd_resp_set_status(r, "400 Bad Request");
+        return send_setup(r, wrong);
+    }
     httpd_resp_set_type(r, "text/html");
     return httpd_resp_sendstr(r, "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
                                  "<body style='font:18px system-ui;padding:2rem'><h1>Saved</h1><p>The screen is restarting. You can close this page.");

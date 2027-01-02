@@ -6,6 +6,7 @@
 //   Weather      now, and the next days, when a town is set
 //   Photos       a picture frame, when Immich is set up. It stays up, and the other pages come back to it
 //   To-dos       unfinished Joplin tasks, when Joplin is set up. A tap ticks one off
+//   Calendar     the date, the time, and this month
 // The pages go round, so the last one is one swipe back from the first. ui_set_order() changes their order.
 // Tapping the top bar opens Alerts, tapping the drives lists them, and tapping a container opens its buttons.
 #include "ui.h"
@@ -89,14 +90,15 @@ static todo_t s_todos[MAX_TODOS];
 static int s_n_todos;
 static char s_todo_note[96], s_todo_busy[40];
 static ui_todo_t s_todo_cb;
-#define N_PAGES 6
-static ui_page_t s_order[N_PAGES] = {PAGE_STATS, PAGE_CONTAINERS, PAGE_USAGE, PAGE_TODOS, PAGE_WEATHER, PAGE_PHOTOS};
+#define N_PAGES 7
+static ui_page_t s_order[N_PAGES] = {PAGE_STATS, PAGE_CONTAINERS, PAGE_USAGE, PAGE_TODOS, PAGE_CALENDAR, PAGE_WEATHER, PAGE_PHOTOS};
+static int s_cal_year, s_cal_month, s_cal_day;  // month on show. 0 means follow today
 static int s_n_order = N_PAGES;
 static ui_page_t s_home;       // the page the others go back to: the first, or Photos once that has been opened
 static ui_page_t s_list_from;  // where Alerts or Drives was opened
 
 static lv_obj_t *s_main, *s_setup, *s_band, *s_icon, *s_title, *s_subtitle, *s_clock, *s_check;
-static lv_obj_t *s_stats, *s_grid, *s_busy, *s_boxp, *s_sky, *s_frame, *s_picture, *s_caption, *s_photo_clock, *s_photo_alert, *s_list, *s_todos_page, *s_todo_list, *s_bay_box, *s_dots;
+static lv_obj_t *s_stats, *s_grid, *s_busy, *s_boxp, *s_sky, *s_frame, *s_picture, *s_caption, *s_photo_clock, *s_photo_alert, *s_list, *s_todos_page, *s_todo_list, *s_cal, *s_bay_box, *s_dots;
 static bay_t s_bays[MAX_DRIVES];
 static int s_n_bays = -1;
 static uint32_t s_bay_shape, s_grid_shape, s_dot_shape;
@@ -357,7 +359,27 @@ static void band_todos(void)
     else if (late) snprintf(sub, sizeof sub, "%d overdue", late);
     else if (*s_todo_busy) strcpy(sub, "Saving...");
     else strcpy(sub, "Tap one to tick it off");
-    band_level(late ? LVL_WARN : LVL_OK, t, sub);
+    band(C_BG, C_TEXT, C_OK, LV_SYMBOL_OK, t, sub);
+}
+
+static void local_now(struct tm *t)
+{
+    time_t x = (time_t)clock_now();
+    localtime_r(&x, t);
+}
+
+static void band_calendar(void)
+{
+    static const char *days[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    char date[16];
+    struct tm t;
+    if (!s_have_model || !s_m.now) {
+        band(C_BG, C_TEXT, C_MUTED, LV_SYMBOL_OK, "Calendar", "Waiting for the time");
+        return;
+    }
+    local_now(&t);
+    snprintf(date, sizeof date, "%02d/%02d/%04d", t.tm_mday, t.tm_mon + 1, t.tm_year + 1900);
+    band(C_BG, C_TEXT, C_BAR, LV_SYMBOL_OK, date, days[t.tm_wday]);
 }
 
 static void band_list(void)
@@ -411,6 +433,7 @@ static void update_band(void)
     else if (s_page == PAGE_USAGE) band_usage();
     else if (s_page == PAGE_WEATHER) band_weather();
     else if (s_page == PAGE_TODOS) band_todos();
+    else if (s_page == PAGE_CALENDAR) band_calendar();
     else band_stats();
     if (s_have_model && s_m.now) {
         fmt_clock(c, sizeof c, clock_now(), NULL);
@@ -957,6 +980,96 @@ static void build_todos(void)
     lv_obj_scroll_to_y(s_todo_list, scroll, LV_ANIM_OFF);
 }
 
+// ---------- calendar ----------
+static int month_days(int year, int month)
+{
+    static const int n[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    int leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    return n[month - 1] + (month == 2 && leap);
+}
+
+// Monday is 0, matching the calendar grid.
+static int weekday_mon(int year, int month, int day)
+{
+    static const int shift[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+    int y = year - (month < 3);
+    int sun = (y + y / 4 - y / 100 + y / 400 + shift[month - 1] + day) % 7;
+    return (sun + 6) % 7;
+}
+
+static void cal_shift(int by)
+{
+    if (!s_cal_month) return;
+    s_cal_month += by;
+    if (s_cal_month < 1) s_cal_month = 12, s_cal_year--;
+    if (s_cal_month > 12) s_cal_month = 1, s_cal_year++;
+    refresh();
+}
+
+static void on_cal(lv_event_t *e)
+{
+    int what = (int)(intptr_t)lv_event_get_user_data(e);
+    if (what == 0) s_cal_year = s_cal_month = 0;
+    else cal_shift(what);
+    if (what == 0) refresh();
+}
+
+static void cal_button(int x, const char *label, int what)
+{
+    lv_obj_t *b = box(s_cal, x, 108, what ? 56 : 100, 44, C_WELL);
+    lv_obj_set_style_radius(b, 8, 0);
+    lv_obj_center(text(b, &font_s, C_TEXT, 0, 0, 0, label));
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(b, on_cal, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)what);
+}
+
+static void build_calendar(void)
+{
+    static const char *months[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
+    static const char *wd[] = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
+    struct tm now;
+    int year, month, today = 0, first, dim, i;
+    char b[8];
+    lv_obj_clean(s_cal);
+    if (!s_have_model || !s_m.now) {
+        text(s_cal, &font_m, C_TEXT, 60, 220, 680, "Waiting for the time");
+        return;
+    }
+    local_now(&now);
+    if (!s_cal_month) s_cal_year = now.tm_year + 1900, s_cal_month = now.tm_mon + 1;
+    year = s_cal_year, month = s_cal_month;
+    if (year == now.tm_year + 1900 && month == now.tm_mon + 1) today = now.tm_mday;
+    s_cal_day = now.tm_mday + 32 * (now.tm_mon + 1);
+    snprintf(b, sizeof b, "%s", months[month - 1]);
+    text(s_cal, &font_m, C_TEXT, MARGIN, 112, 280, b);
+    {
+        char y[8];
+        snprintf(y, sizeof y, "%d", year);
+        text(s_cal, &font_s, C_MUTED, MARGIN + 200, 118, 80, y);
+    }
+    cal_button(520, "<", -1);
+    cal_button(584, "Today", 0);
+    cal_button(692, ">", 1);
+    for (i = 0; i < 7; i++) centered(text(s_cal, &font_s, C_MUTED, 20 + i * 110, 164, 0, wd[i]), 100);
+    first = weekday_mon(year, month, 1);
+    dim = month == 1 ? month_days(year - 1, 12) : month_days(year, month - 1);
+    for (i = 0; i < 42; i++) {
+        int day = i - first + 1, col = i % 7, row = i / 7, show = day, other = 0;
+        int x = 20 + col * 110, y = 200 + row * 38;
+        if (day < 1) show = dim + day, other = 1;
+        else if (day > month_days(year, month)) show = day - month_days(year, month), other = 1;
+        snprintf(b, sizeof b, "%d", show);
+        if (today && !other && day == today) {
+            lv_obj_t *mark = box(s_cal, x + 18, y - 4, 64, 40, C_BG);
+            lv_obj_set_style_radius(mark, 8, 0);
+            lv_obj_set_style_border_width(mark, 3, 0);
+            lv_obj_set_style_border_color(mark, C_BAR, 0);
+            lv_obj_set_style_border_opa(mark, LV_OPA_COVER, 0);
+        }
+        centered(text(s_cal, &font_s, other ? C_LINE : C_TEXT, x, y, 0, b), 100);
+    }
+}
+
 // ---------- the dots ----------
 // One mark for each page, the long one being where you are, coloured when that page holds trouble.
 // How many swipes a page takes up. A page with nothing to show takes none.
@@ -1002,7 +1115,7 @@ static int spot(void)
 static void update_dots(void)
 {
     int n = spots(), here = spot();
-    int stats = LVL_OK, boxes = containers_bad() ? LVL_WARN : LVL_OK, todos = todos_late() ? LVL_WARN : LVL_OK;
+    int stats = LVL_OK, boxes = containers_bad() ? LVL_WARN : LVL_OK;
     for (int i = 0; i < s_m.n_issues; i++)
         if (!s_m.issues[i].container && s_m.issues[i].level > stats) stats = s_m.issues[i].level;
     set_hidden(s_dots, is_open() || !s_have_model || s_page == PAGE_PHOTOS);
@@ -1013,7 +1126,7 @@ static void update_dots(void)
     for (int i = 0; i < n; i++) {
         int sheet;
         ui_page_t p = page_at(i, &sheet);
-        int level = p == PAGE_STATS ? stats : p == PAGE_CONTAINERS && !sheet ? boxes : p == PAGE_TODOS ? todos : LVL_OK;  // trouble is on the first sheet
+        int level = p == PAGE_STATS ? stats : p == PAGE_CONTAINERS && !sheet ? boxes : LVL_OK;  // trouble is on the first sheet
         lv_obj_t *d = box(s_dots, 0, 0, i == here ? 44 : 14, 14, level && i != here ? level_color(level) : i == here ? C_TEXT : C_LINE);
         lv_obj_set_style_radius(d, 7, 0);
     }
@@ -1106,11 +1219,13 @@ static void refresh(void)
     set_hidden(s_sky, s_page != PAGE_WEATHER);
     set_hidden(s_frame, s_page != PAGE_PHOTOS);
     set_hidden(s_todos_page, s_page != PAGE_TODOS);
+    set_hidden(s_cal, s_page != PAGE_CALENDAR);
     set_hidden(s_band, s_page == PAGE_PHOTOS);
     set_hidden(s_list, !is_list());
     if (s_page == PAGE_CONTAINERS) update_grid();
     if (s_page == PAGE_USAGE) update_usage();
     if (s_page == PAGE_TODOS) build_todos();
+    if (s_page == PAGE_CALENDAR) build_calendar();
     if (is_list()) build_list();
     s_photos_wanted = s_page == PAGE_PHOTOS;
     s_todos_wanted = s_page == PAGE_TODOS;
@@ -1227,6 +1342,7 @@ void ui_init(void)
     lv_obj_set_style_bg_opa(s_list, LV_OPA_COVER, LV_PART_SCROLLBAR);
     lv_obj_set_style_width(s_list, 6, LV_PART_SCROLLBAR);
 
+    s_cal = layer();
     s_todos_page = layer();
     s_todo_list = box(s_todos_page, MARGIN, BAND_H + 6, 760, 430 - BAND_H, C_BG);
     lv_obj_add_flag(s_todo_list, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -1277,14 +1393,20 @@ void ui_init(void)
 
 void ui_set_order(const char *order)
 {
-    static const char KEYS[] = "scutwp";
-    static const ui_page_t all[N_PAGES] = {PAGE_STATS, PAGE_CONTAINERS, PAGE_USAGE, PAGE_TODOS, PAGE_WEATHER, PAGE_PHOTOS};
+    static const char *names[N_PAGES] = {"stats", "containers", "usage", "todos", "calendar", "weather", "photos"};
+    static const ui_page_t all[N_PAGES] = {PAGE_STATS, PAGE_CONTAINERS, PAGE_USAGE, PAGE_TODOS, PAGE_CALENDAR, PAGE_WEATHER, PAGE_PHOTOS};
     int n = 0;
     bool stats = false;
     for (const char *p = order ? order : ""; *p; p += strcspn(p, ", "), p += strspn(p, ", ")) {
-        const char *k = strchr(KEYS, *p | 32);  // stats, containers, usage, todos, weather, photos
-        if (!k || !*k) continue;
-        ui_page_t page = all[k - KEYS];
+        char word[16];
+        int len = (int)strcspn(p, ", "), i, page_i = -1;
+        if (len <= 0 || len >= (int)sizeof word) continue;
+        for (i = 0; i < len; i++) word[i] = (char)(p[i] | 32);
+        word[len] = 0;
+        for (i = 0; i < N_PAGES; i++)
+            if (!strcmp(word, names[i]) || (len == 1 && word[0] == names[i][0] && strcmp(names[i], "calendar"))) page_i = i;
+        if (page_i < 0) continue;
+        ui_page_t page = all[page_i];
         bool twice = false;
         for (int i = 0; i < n; i++) twice = twice || s_order[i] == page;
         if (!twice) s_order[n++] = page, stats = stats || page == PAGE_STATS;
@@ -1421,7 +1543,12 @@ void ui_tick(void)
     if (s_setup) return;
     if (s_page != s_home && lv_display_get_inactive_time(NULL) > PAGE_TIMEOUT_MS) ui_show_page(s_home);
     else if (s_page == PAGE_BOX && s_box_state == BOX_SURE) refresh();
-    else update_band();
+    else if (s_page == PAGE_CALENDAR && s_have_model && s_m.now) {
+        struct tm t;
+        local_now(&t);
+        if (s_cal_day != t.tm_mday + 32 * (t.tm_mon + 1)) refresh();
+        else update_band();
+    } else update_band();
 }
 
 void ui_show_setup(const char *ssid, const char *password, const char *url)
