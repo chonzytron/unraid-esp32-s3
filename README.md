@@ -26,7 +26,7 @@ It finds the board, flashes it, asks for your Wi-Fi, server address and key, che
 
 - **Updating:** run the same command. Your settings are kept.
 - **Changing the key, the weather, the picture frame, Joplin or the page order:** add `--options` at the end. It updates the board too. Press Enter to leave something as it is, or type `-` to turn a page off.
-- **Changing settings:** add `--setup` at the end, or hold a finger still on the screen for 6 seconds and use your phone. The setup page groups Wi-Fi, Unraid, page order, weather, photos, Joplin and the screen. Required fields are marked, and passwords and keys can be shown while you type.
+- **Changing settings:** add `--setup` at the end, or hold a finger still on the screen for 6 seconds and use your phone. Press Enter to keep a saved setting. The setup page fills in what is already saved. Passwords and keys stay hidden, and an empty box keeps the saved one. Required fields are marked, and a new password or key can be shown while you type.
 - **What it changes on your PC:** nothing lasting. It downloads to a temporary folder and removes it. It may ask for sudo to let your user reach the USB port until the board is unplugged. If Fedora's braille service (brltty) has taken the port, it asks before pausing it.
 
 <details><summary>Without the script</summary>
@@ -89,7 +89,7 @@ What gets flagged: disabled, missing or rebuilding drives, read errors, hot driv
 - It is stored in the board's flash, not encrypted. Someone holding the board could copy it. If the board is lost, delete the key in Unraid under Settings > Management Access > API Keys.
 - The Immich key can see the photos of the account that made it, but can't change or delete anything. It is stored the same way.
 - The Joplin password or token can read the notes and tick to-dos off. It is stored the same way, and only sent to the Joplin address you entered.
-- The setup page fills in the saved passwords and keys, hidden until you tick Show passwords and API keys. That page is only on the board's own setup Wi-Fi. The keys are not logged, and each one is sent only to the address you entered. Icon downloads don't carry the Unraid key.
+- The setup page fills in the saved settings, and leaves passwords and keys hidden. Leave those boxes empty to keep the saved ones. They are not shown again, logged, or sent anywhere but the address you entered. Icon downloads don't carry the Unraid key.
 - With a plain address like `192.168.1.10`, the key crosses your home network unencrypted. If Unraid gives you an `https://...myunraid.net` address, enter that instead and the connection is encrypted and checked.
 - The board has no web page of its own except during setup, on its own password-protected Wi-Fi.
 

@@ -84,12 +84,10 @@ static void put_escaped(httpd_req_t *r, const char *s)
 
 static const settings_t *shown(void) { return s_form_ready ? &s_form : &s_cur; }
 
-static void put_secret(httpd_req_t *r, const char *value)
+// Saved secrets stay on the board. The page only says that one is already stored.
+static void put_saved(httpd_req_t *r, const char *saved)
 {
-    httpd_resp_sendstr_chunk(r, " value=\"");
-    put_escaped(r, value);
-    httpd_resp_sendstr_chunk(r, "\"");
-    if (*value) httpd_resp_sendstr_chunk(r, " data-saved=1");
+    if (*saved) httpd_resp_sendstr_chunk(r, " data-saved=1 placeholder=Saved");
 }
 
 static void put_pages(httpd_req_t *r)
@@ -150,6 +148,8 @@ static esp_err_t send_setup(httpd_req_t *r, const char *error)
         httpd_resp_sendstr_chunk(r, "</div>");
     } else if (!*shown()->ssid || !*shown()->server || !*shown()->key) {
         httpd_resp_sendstr_chunk(r, "<div class=banner>Fill the required fields, then Save. The screen restarts after that.</div>");
+    } else {
+        httpd_resp_sendstr_chunk(r, "<div class=banner>Saved settings are filled in. Passwords and keys stay hidden. Leave those boxes empty to keep them.</div>");
     }
     httpd_resp_sendstr_chunk(r, "<label class=tog><input type=checkbox onchange=\"see(this.checked)\"> Show passwords and API keys</label>"
                                 "<div class=card><h2>Wi-Fi</h2><label for=s>Wi-Fi name <span class=need>Required</span></label>"
@@ -162,20 +162,20 @@ static esp_err_t send_setup(httpd_req_t *r, const char *error)
         httpd_resp_sendstr_chunk(r, "\">");
     }
     httpd_resp_sendstr_chunk(r, "</datalist><small>2.4 GHz only. The board can't see 5 GHz networks.</small>"
-                                "<label for=p>Wi-Fi password</label><input class=sec id=p name=pass type=password maxlength=64 autocomplete=off");
-    put_secret(r, shown()->password);
+                                "<label for=p>Wi-Fi password</label><input class=sec id=p name=pass type=password maxlength=64 autocomplete=new-password readonly onfocus=\"this.removeAttribute('readonly')\"");
+    put_saved(r, shown()->password);
     httpd_resp_sendstr_chunk(r, ">");
-    if (*shown()->password) httpd_resp_sendstr_chunk(r, "<small>Saved. Change it only if the Wi-Fi password has changed.</small>");
+    if (*shown()->password) httpd_resp_sendstr_chunk(r, "<small>Saved and hidden. Leave empty to keep it.</small>");
 
     httpd_resp_sendstr_chunk(r, "</div><div class=card><h2>Unraid</h2><label for=v>Server address <span class=need>Required</span></label>"
                                 "<input id=v name=server maxlength=111 required autocapitalize=none autocorrect=off placeholder=192.168.1.10 value=\"");
     put_escaped(r, shown()->server);
     httpd_resp_sendstr_chunk(r, "\"><small class=err id=mv></small><small>The address you open Unraid at. Start it with https:// if yours needs that.</small>"
                                 "<label for=a>API key <span class=need>Required</span></label>"
-                                "<input class=sec id=a name=key type=password maxlength=128 autocomplete=off");
-    put_secret(r, shown()->key);
+                                "<input class=sec id=a name=key type=password maxlength=128 autocomplete=new-password readonly onfocus=\"this.removeAttribute('readonly')\"");
+    put_saved(r, shown()->key);
     httpd_resp_sendstr_chunk(r, "><small class=err id=ma></small>");
-    httpd_resp_sendstr_chunk(r, *shown()->key ? "<small>Saved. Change it only if you have made a new key.</small>"
+    httpd_resp_sendstr_chunk(r, *shown()->key ? "<small>Saved and hidden. Leave empty to keep it.</small>"
                                               : "<small>The README has the one command that makes it.</small>");
     httpd_resp_sendstr_chunk(r, "<label for=i>Never flag</label><input id=i name=ignore maxlength=159 autocapitalize=none autocorrect=off "
                                 "placeholder=\"disk3, old-container\" value=\"");
@@ -193,10 +193,10 @@ static esp_err_t send_setup(httpd_req_t *r, const char *error)
                                 "<input id=m name=immich maxlength=111 autocapitalize=none autocorrect=off placeholder=192.168.1.10:2283 value=\"");
     put_escaped(r, shown()->immich);
     httpd_resp_sendstr_chunk(r, "\"><small>Optional. In Immich, make a key with only asset.read, asset.view and album.read.</small>"
-                                "<label for=j>Immich API key</label><input class=sec id=j name=ikey type=password maxlength=128 autocomplete=off");
-    put_secret(r, shown()->immich_key);
+                                "<label for=j>Immich API key</label><input class=sec id=j name=ikey type=password maxlength=128 autocomplete=new-password readonly onfocus=\"this.removeAttribute('readonly')\"");
+    put_saved(r, shown()->immich_key);
     httpd_resp_sendstr_chunk(r, "><small class=err id=mj></small>");
-    if (*shown()->immich_key) httpd_resp_sendstr_chunk(r, "<small>Saved. Change it only if you have made a new key.</small>");
+    if (*shown()->immich_key) httpd_resp_sendstr_chunk(r, "<small>Saved and hidden. Leave empty to keep it.</small>");
     httpd_resp_sendstr_chunk(r, "<label for=l>Immich album</label><input id=l name=album maxlength=63 autocorrect=off value=\"");
     put_escaped(r, shown()->album);
     httpd_resp_sendstr_chunk(r, "\"><small>Optional. Empty shows photos from everywhere.</small></div>");
@@ -209,10 +209,10 @@ static esp_err_t send_setup(httpd_req_t *r, const char *error)
     put_escaped(r, shown()->joplin_user);
     httpd_resp_sendstr_chunk(r, "\"><small>Only for Joplin Server. Leave empty for the Data API. Server notes must not be encrypted.</small>"
                                 "<label for=y>Joplin password or token</label>"
-                                "<input class=sec id=y name=jkey type=password maxlength=128 autocomplete=off");
-    put_secret(r, shown()->joplin_key);
+                                "<input class=sec id=y name=jkey type=password maxlength=128 autocomplete=new-password readonly onfocus=\"this.removeAttribute('readonly')\"");
+    put_saved(r, shown()->joplin_key);
     httpd_resp_sendstr_chunk(r, "><small class=err id=my></small>");
-    if (*shown()->joplin_key) httpd_resp_sendstr_chunk(r, "<small>Saved. Change it only if the password or token has changed.</small>");
+    if (*shown()->joplin_key) httpd_resp_sendstr_chunk(r, "<small>Saved and hidden. Leave empty to keep it.</small>");
     httpd_resp_sendstr_chunk(r, "<small>For the Data API, open Tools &gt; Options &gt; Web Clipper in Joplin, turn the service on, and paste the token. "
                                 "That port has to be reachable from this screen.</small></div>");
 

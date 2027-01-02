@@ -6,7 +6,7 @@
 Run the same command to update. Saved settings are kept.
   --options    also change the API key, the weather, the picture frame, Joplin or the page order, and keep the rest
   --town TOWN  also set the town for the weather, without asking
-  --setup      only change the settings, all of them
+  --setup      change the settings. Press Enter to keep one that is already saved
   --pixel-clock N  only change the panel timing, 10 to 20 MHz, for a blank or shifted picture (16 is normal)
   --port PATH  use this serial port instead of looking for one
 Everything is downloaded to a temporary folder and removed at the end. Nothing is installed on this PC.
@@ -305,40 +305,64 @@ def clean_server(s, port=None):
     return ip + (f":{port}" if port else "")
 
 
-def ask_settings(town):
+def ask_settings(town, keep=False):
     say("\nNow the settings. They go straight down the USB cable to the board, and aren't kept on this PC.")
-    say("To do this from your phone instead, press Ctrl+C and follow the board's screen.\n")
+    say("To do this from your phone instead, press Ctrl+C and follow the board's screen.")
+    if keep:
+        say("Press Enter to keep a setting that is already saved. Passwords and keys stay hidden.")
+    say()
     mine = this_wifi()
     ssid = ""
     while not ssid:
-        ssid = input(f"Wi-Fi name, 2.4 GHz{f' [{mine}]' if mine else ''}: ").strip() or mine
-    password = getpass.getpass("Wi-Fi password (hidden as you type): ")
+        hint = "Enter keeps the saved one" if keep else mine
+        ssid = input(f"Wi-Fi name, 2.4 GHz{f' [{hint}]' if hint else ''}: ").strip() or ("" if keep else mine)
+        if keep:
+            break
+    password = getpass.getpass("Wi-Fi password (hidden as you type, Enter keeps the saved one): " if keep else "Wi-Fi password (hidden as you type): ")
     server = key = None
     while True:
-        if not server:
-            server = clean_server(input("Unraid's address, such as 192.168.1.10: "))
-            if server in ("", "https://"):
-                server = None
+        if server is None:
+            typed = input("Unraid's address, such as 192.168.1.10" + (" (Enter keeps the saved one)" if keep else "") + ": ")
+            if keep and not typed.strip():
+                server = ""
+            else:
+                server = clean_server(typed)
+                if server in ("", "https://"):
+                    server = None
+                    continue
+        if key is None:
+            if not keep:
+                say(f"\nUnraid API key. To make one, paste this in Unraid's terminal. It prints the key:\n\n{MAKE_KEY}\n")
+            key = getpass.getpass("Paste the key (hidden, Enter keeps the saved one): " if keep else "Paste the key (hidden): ").strip()
+            if not key and not keep:
+                key = None
                 continue
-        if not key:
-            say(f"\nUnraid API key. To make one, paste this in Unraid's terminal. It prints the key:\n\n{MAKE_KEY}\n")
-            key = getpass.getpass("Paste the key (hidden): ").strip()
-            if not key:
+        if server and key:
+            say("Checking them with Unraid...")
+            wrong, again, better = check(server, key)
+            if not wrong:
+                say("Unraid accepted the key.")
+                break
+            say(wrong)
+            if better and yes(f"Use {better} instead?"):
+                server = better
                 continue
-        say("Checking them with Unraid...")
-        wrong, again, better = check(server, key)
-        if not wrong:
-            say("Unraid accepted the key.")
+            if yes("Use these anyway?", False):
+                break
+            server, key = (None, key) if again == "server" else (server, None)
+        else:
             break
-        say(wrong)
-        if better and yes(f"Use {better} instead?"):
-            server = better
-            continue
-        if yes("Use these anyway?", False):
-            break
-        server, key = (None, key) if again == "server" else (server, None)
     say("\nOptional pages. Press Enter to skip any of them.")
-    return {"ssid": ssid, "pass": password, "server": server, "key": key, "tz": time_zone(), **ask_extras(town)}
+    s = {"tz": time_zone(), **ask_extras(town)}
+    if ssid:
+        s["ssid"] = ssid
+    if password or (ssid and not keep):
+        s["pass"] = password
+    if server:
+        s["server"] = server
+    if key:
+        s["key"] = key
+    return s
 
 
 def immich_problem(server, key, album):
@@ -530,9 +554,9 @@ def save(board, settings):
         raise Stop(f"The board didn't take the settings: {a or 'no answer'}. You can use the steps on its screen instead.")
 
 
-def set_up(board, town):
+def set_up(board, town, keep=False):
     while True:
-        s = ask_settings(town)
+        s = ask_settings(town, keep)
         save(board, s)
         say("Saved. Waiting for the board to connect...")
         time.sleep(3)
@@ -600,7 +624,7 @@ def main():
                 pass
             say("Saved. The screen is restarting." if r == "saved" else f"The board didn't take it: {r or 'no answer'}.")
         elif st == "setup":
-            set_up(board, a.town)
+            set_up(board, a.town, a.setup)
         elif a.options or a.town:
             say("Your settings were kept.")
             change_options(board, a.town, a.options)
