@@ -16,7 +16,8 @@
 #include "lwip/sockets.h"
 
 static const char *TAG = "setup";
-static settings_t s_cur;
+static settings_t s_cur, s_form;
+static bool s_form_ready;
 static wifi_ap_record_t s_found[20];
 static uint16_t s_n_found;
 static bool s_joined;
@@ -81,13 +82,23 @@ static void put_escaped(httpd_req_t *r, const char *s)
     }
 }
 
+static const settings_t *shown(void) { return s_form_ready ? &s_form : &s_cur; }
+
+static void put_secret(httpd_req_t *r, const char *value)
+{
+    httpd_resp_sendstr_chunk(r, " value=\"");
+    put_escaped(r, value);
+    httpd_resp_sendstr_chunk(r, "\"");
+    if (*value) httpd_resp_sendstr_chunk(r, " data-saved=1");
+}
+
 static void put_pages(httpd_req_t *r)
 {
     static const char *id[] = {"stats", "containers", "usage", "todos", "calendar", "weather", "photos"};
     static const char *name[] = {"Stats", "Containers", "Usage", "To-dos", "Calendar", "Weather", "Photos"};
     int order[7], n = 0;
     bool on[7] = {0};
-    const char *p = s_cur.pages;
+    const char *p = shown()->pages;
     if (!*p) {
         for (int i = 0; i < 7; i++) order[n++] = i, on[i] = true;
     } else {
@@ -122,7 +133,7 @@ static void put_pages(httpd_req_t *r)
         httpd_resp_sendstr_chunk(r, row);
     }
     httpd_resp_sendstr_chunk(r, "</div><input type=hidden id=o name=pages value=\"");
-    put_escaped(r, s_cur.pages);
+    put_escaped(r, shown()->pages);
     httpd_resp_sendstr_chunk(r, "\"><small>The first ticked page comes up when the screen starts. Stats always stays on. "
                                 "Weather, photos and to-dos still need their settings below. Calendar needs none.</small>");
 }
@@ -137,13 +148,13 @@ static esp_err_t send_setup(httpd_req_t *r, const char *error)
         httpd_resp_sendstr_chunk(r, "<div class=\"banner bad\">");
         put_escaped(r, error);
         httpd_resp_sendstr_chunk(r, "</div>");
-    } else if (!*s_cur.ssid || !*s_cur.server || !*s_cur.key) {
+    } else if (!*shown()->ssid || !*shown()->server || !*shown()->key) {
         httpd_resp_sendstr_chunk(r, "<div class=banner>Fill the required fields, then Save. The screen restarts after that.</div>");
     }
     httpd_resp_sendstr_chunk(r, "<label class=tog><input type=checkbox onchange=\"see(this.checked)\"> Show passwords and API keys</label>"
                                 "<div class=card><h2>Wi-Fi</h2><label for=s>Wi-Fi name <span class=need>Required</span></label>"
                                 "<input id=s name=ssid list=n maxlength=32 required autocapitalize=none autocorrect=off value=\"");
-    put_escaped(r, s_cur.ssid);
+    put_escaped(r, shown()->ssid);
     httpd_resp_sendstr_chunk(r, "\"><small class=err id=ms></small><datalist id=n>");
     for (int i = 0; i < s_n_found; i++) {
         httpd_resp_sendstr_chunk(r, "<option value=\"");
@@ -152,56 +163,56 @@ static esp_err_t send_setup(httpd_req_t *r, const char *error)
     }
     httpd_resp_sendstr_chunk(r, "</datalist><small>2.4 GHz only. The board can't see 5 GHz networks.</small>"
                                 "<label for=p>Wi-Fi password</label><input class=sec id=p name=pass type=password maxlength=64 autocomplete=off");
-    if (*s_cur.password) httpd_resp_sendstr_chunk(r, " data-saved=1");
+    put_secret(r, shown()->password);
     httpd_resp_sendstr_chunk(r, ">");
-    if (*s_cur.password) httpd_resp_sendstr_chunk(r, "<small>Leave empty to keep the saved one.</small>");
+    if (*shown()->password) httpd_resp_sendstr_chunk(r, "<small>Saved. Change it only if the Wi-Fi password has changed.</small>");
 
     httpd_resp_sendstr_chunk(r, "</div><div class=card><h2>Unraid</h2><label for=v>Server address <span class=need>Required</span></label>"
                                 "<input id=v name=server maxlength=111 required autocapitalize=none autocorrect=off placeholder=192.168.1.10 value=\"");
-    put_escaped(r, s_cur.server);
+    put_escaped(r, shown()->server);
     httpd_resp_sendstr_chunk(r, "\"><small class=err id=mv></small><small>The address you open Unraid at. Start it with https:// if yours needs that.</small>"
                                 "<label for=a>API key <span class=need>Required</span></label>"
                                 "<input class=sec id=a name=key type=password maxlength=128 autocomplete=off");
-    if (*s_cur.key) httpd_resp_sendstr_chunk(r, " data-saved=1");
+    put_secret(r, shown()->key);
     httpd_resp_sendstr_chunk(r, "><small class=err id=ma></small>");
-    httpd_resp_sendstr_chunk(r, *s_cur.key ? "<small>Leave empty to keep the saved one.</small>"
-                                           : "<small>The README has the one command that makes it.</small>");
+    httpd_resp_sendstr_chunk(r, *shown()->key ? "<small>Saved. Change it only if you have made a new key.</small>"
+                                              : "<small>The README has the one command that makes it.</small>");
     httpd_resp_sendstr_chunk(r, "<label for=i>Never flag</label><input id=i name=ignore maxlength=159 autocapitalize=none autocorrect=off "
                                 "placeholder=\"disk3, old-container\" value=\"");
-    put_escaped(r, s_cur.ignore);
+    put_escaped(r, shown()->ignore);
     httpd_resp_sendstr_chunk(r, "\"><small>Optional. Drives and containers to ignore, with commas between.</small></div>");
 
     httpd_resp_sendstr_chunk(r, "<div class=card><h2>Pages</h2><p class=hint>Tick the pages you want, and use Up and Down to set the swipe order.</p>");
     put_pages(r);
     httpd_resp_sendstr_chunk(r, "</div><div class=card><h2>Weather</h2><label for=w>Town</label>"
                                 "<input id=w name=town maxlength=47 autocorrect=off placeholder=Sydney value=\"");
-    put_escaped(r, s_cur.town);
+    put_escaped(r, shown()->town);
     httpd_resp_sendstr_chunk(r, "\"><small>Optional. Add the country if the wrong one shows up, such as Perth, Australia.</small></div>");
 
     httpd_resp_sendstr_chunk(r, "<div class=card><h2>Picture frame</h2><label for=m>Immich address</label>"
                                 "<input id=m name=immich maxlength=111 autocapitalize=none autocorrect=off placeholder=192.168.1.10:2283 value=\"");
-    put_escaped(r, s_cur.immich);
+    put_escaped(r, shown()->immich);
     httpd_resp_sendstr_chunk(r, "\"><small>Optional. In Immich, make a key with only asset.read, asset.view and album.read.</small>"
                                 "<label for=j>Immich API key</label><input class=sec id=j name=ikey type=password maxlength=128 autocomplete=off");
-    if (*s_cur.immich_key) httpd_resp_sendstr_chunk(r, " data-saved=1");
+    put_secret(r, shown()->immich_key);
     httpd_resp_sendstr_chunk(r, "><small class=err id=mj></small>");
-    if (*s_cur.immich_key) httpd_resp_sendstr_chunk(r, "<small>Leave empty to keep the saved one.</small>");
+    if (*shown()->immich_key) httpd_resp_sendstr_chunk(r, "<small>Saved. Change it only if you have made a new key.</small>");
     httpd_resp_sendstr_chunk(r, "<label for=l>Immich album</label><input id=l name=album maxlength=63 autocorrect=off value=\"");
-    put_escaped(r, s_cur.album);
+    put_escaped(r, shown()->album);
     httpd_resp_sendstr_chunk(r, "\"><small>Optional. Empty shows photos from everywhere.</small></div>");
 
     httpd_resp_sendstr_chunk(r, "<div class=card><h2>To-dos</h2><label for=q>Joplin address</label>"
                                 "<input id=q name=joplin maxlength=111 autocapitalize=none autocorrect=off placeholder=192.168.1.10:22300 value=\"");
-    put_escaped(r, s_cur.joplin);
+    put_escaped(r, shown()->joplin);
     httpd_resp_sendstr_chunk(r, "\"><small>Optional. Joplin Server is usually port 22300. The Data API is usually port 41184.</small>"
                                 "<label for=e>Joplin email</label><input id=e name=juser maxlength=79 autocapitalize=none autocorrect=off value=\"");
-    put_escaped(r, s_cur.joplin_user);
+    put_escaped(r, shown()->joplin_user);
     httpd_resp_sendstr_chunk(r, "\"><small>Only for Joplin Server. Leave empty for the Data API. Server notes must not be encrypted.</small>"
                                 "<label for=y>Joplin password or token</label>"
                                 "<input class=sec id=y name=jkey type=password maxlength=128 autocomplete=off");
-    if (*s_cur.joplin_key) httpd_resp_sendstr_chunk(r, " data-saved=1");
+    put_secret(r, shown()->joplin_key);
     httpd_resp_sendstr_chunk(r, "><small class=err id=my></small>");
-    if (*s_cur.joplin_key) httpd_resp_sendstr_chunk(r, "<small>Leave empty to keep the saved one.</small>");
+    if (*shown()->joplin_key) httpd_resp_sendstr_chunk(r, "<small>Saved. Change it only if the password or token has changed.</small>");
     httpd_resp_sendstr_chunk(r, "<small>For the Data API, open Tools &gt; Options &gt; Web Clipper in Joplin, turn the service on, and paste the token. "
                                 "That port has to be reachable from this screen.</small></div>");
 
@@ -216,7 +227,7 @@ static esp_err_t send_setup(httpd_req_t *r, const char *error)
              "<details><summary>Picture shifted or flickering?</summary><label for=k>Pixel clock, MHz</label>"
              "<input id=k name=pclk type=number min=10 max=20 value=%d><small>16 is normal. Try 14 or 15.</small></details></div>"
              "<input type=hidden name=tz id=z><div class=save><button class=go>Save</button></div></form>",
-             s_cur.day, s_cur.night, s_cur.night_from / 60, s_cur.night_from % 60, s_cur.night_to / 60, s_cur.night_to % 60, s_cur.pclk_mhz);
+             shown()->day, shown()->night, shown()->night_from / 60, shown()->night_from % 60, shown()->night_to / 60, shown()->night_to % 60, shown()->pclk_mhz);
     httpd_resp_sendstr_chunk(r, b);
     httpd_resp_sendstr_chunk(r, PAGE_SCRIPT);
     return httpd_resp_sendstr_chunk(r, NULL);
@@ -298,34 +309,42 @@ static void secret(const char *form, const char *key, char out[129])
     if (*a) memmove(out, a, strlen(a) + 1);
 }
 
-const char *portal_apply(const char *form)
+static void fill_form(const char *form, settings_t *n)
 {
     char v[200];
-    settings_t n = s_cur;
-    field(form, "ssid", v, sizeof n.ssid);
-    if (*v) strcpy(n.ssid, v);
-    field(form, "pass", v, sizeof n.password);
-    if (*v || strcmp(n.ssid, s_cur.ssid)) strcpy(n.password, v);  // empty keeps the old one, for the same network
-    address(form, "server", n.server);
-    secret(form, "key", n.key);
-    if (field(form, "town", v, sizeof n.town)) strcpy(n.town, v);
-    if (field(form, "immich", v, sizeof v) && !*v) n.immich[0] = n.immich_key[0] = 0;  // emptied, so forget its key too
-    address(form, "immich", n.immich);
-    secret(form, "ikey", n.immich_key);
-    if (field(form, "album", v, sizeof n.album)) strcpy(n.album, v);
-    if (field(form, "joplin", v, sizeof v) && !*v) n.joplin[0] = n.joplin_user[0] = n.joplin_key[0] = 0;  // emptied, so forget the login too
-    address(form, "joplin", n.joplin);
-    if (field(form, "juser", v, sizeof n.joplin_user)) strcpy(n.joplin_user, v);
-    secret(form, "jkey", n.joplin_key);
-    if (field(form, "pages", v, sizeof n.pages)) strcpy(n.pages, v);
-    if (field(form, "ignore", v, sizeof n.ignore)) strcpy(n.ignore, v);
-    field(form, "tz", v, sizeof n.tz);
-    if (*v) strcpy(n.tz, v);
-    n.day = number(form, "day", 5, 100, n.day);
-    n.night = number(form, "night", 0, 100, n.night);
-    n.night_from = clock_minutes(form, "from", n.night_from);
-    n.night_to = clock_minutes(form, "to", n.night_to);
-    n.pclk_mhz = number(form, "pclk", 10, 20, n.pclk_mhz);
+    *n = s_cur;
+    field(form, "ssid", v, sizeof n->ssid);
+    if (*v) strcpy(n->ssid, v);
+    field(form, "pass", v, sizeof n->password);
+    if (*v || strcmp(n->ssid, s_cur.ssid)) strcpy(n->password, v);  // empty keeps the old one, for the same network
+    address(form, "server", n->server);
+    secret(form, "key", n->key);
+    if (field(form, "town", v, sizeof n->town)) strcpy(n->town, v);
+    if (field(form, "immich", v, sizeof v) && !*v) n->immich[0] = n->immich_key[0] = 0;  // emptied, so forget its key too
+    address(form, "immich", n->immich);
+    secret(form, "ikey", n->immich_key);
+    if (field(form, "album", v, sizeof n->album)) strcpy(n->album, v);
+    if (field(form, "joplin", v, sizeof v) && !*v) n->joplin[0] = n->joplin_user[0] = n->joplin_key[0] = 0;  // emptied, so forget the login too
+    address(form, "joplin", n->joplin);
+    if (field(form, "juser", v, sizeof n->joplin_user)) strcpy(n->joplin_user, v);
+    secret(form, "jkey", n->joplin_key);
+    if (field(form, "pages", v, sizeof n->pages)) strcpy(n->pages, v);
+    if (field(form, "ignore", v, sizeof n->ignore)) strcpy(n->ignore, v);
+    field(form, "tz", v, sizeof n->tz);
+    if (*v) strcpy(n->tz, v);
+    n->day = number(form, "day", 5, 100, n->day);
+    n->night = number(form, "night", 0, 100, n->night);
+    n->night_from = clock_minutes(form, "from", n->night_from);
+    n->night_to = clock_minutes(form, "to", n->night_to);
+    n->pclk_mhz = number(form, "pclk", 10, 20, n->pclk_mhz);
+}
+
+const char *portal_apply(const char *form)
+{
+    settings_t n;
+    fill_form(form, &n);
+    s_form = n;
+    s_form_ready = true;
     if (!*n.ssid || !*n.key || !*n.server) return "Wi-Fi name, server address and API key are all needed";
     if (*n.immich && !*n.immich_key) return "Immich needs its API key, or clear the Immich address";
     if (*n.joplin && !*n.joplin_key) return "Joplin needs its password or token, or clear the Joplin address";
@@ -389,6 +408,7 @@ bool portal_in_use(void) { return s_joined; }
 void portal_start(const settings_t *current, char ssid[32], char password[12])
 {
     s_cur = *current;
+    s_form_ready = false;
     uint8_t mac[6];
     esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
     snprintf(ssid, 32, "Unraid-Dash-%02X%02X", mac[4], mac[5]);

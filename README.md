@@ -89,7 +89,7 @@ What gets flagged: disabled, missing or rebuilding drives, read errors, hot driv
 - It is stored in the board's flash, not encrypted. Someone holding the board could copy it. If the board is lost, delete the key in Unraid under Settings > Management Access > API Keys.
 - The Immich key can see the photos of the account that made it, but can't change or delete anything. It is stored the same way.
 - The Joplin password or token can read the notes and tick to-dos off. It is stored the same way, and only sent to the Joplin address you entered.
-- The key is never shown again, logged, or sent anywhere but the address you entered. Icon downloads don't carry it.
+- The setup page fills in the saved passwords and keys, hidden until you tick Show passwords and API keys. That page is only on the board's own setup Wi-Fi. The keys are not logged, and each one is sent only to the address you entered. Icon downloads don't carry the Unraid key.
 - With a plain address like `192.168.1.10`, the key crosses your home network unencrypted. If Unraid gives you an `https://...myunraid.net` address, enter that instead and the connection is encrypted and checked.
 - The board has no web page of its own except during setup, on its own password-protected Wi-Fi.
 
